@@ -405,8 +405,31 @@ namespace srw::Settings
     bool ReadZondisionBlackout() { return ReadDword(kSettingsKey, L"ZondisionBlackout", 1) != 0; }
     void WriteZondisionBlackout(bool on) { WriteDword(kSettingsKey, L"ZondisionBlackout", on ? 1 : 0); }
     // (One value for each program: its whole path is the value's name.)
-    bool ReadAstraAdded(const std::wstring& exe) { return ReadDword(kSettingsKey, (L"AstraAdded " + exe).c_str(), 0) != 0; }
-    void WriteAstraAdded(const std::wstring& exe, bool on) { WriteDword(kSettingsKey, (L"AstraAdded " + exe).c_str(), on ? 1u : 0u); }
+    std::vector<std::wstring> ReadAstraAdded()
+    {
+        static const std::wstring kPrefix = L"AstraAdded ";
+        std::vector<std::wstring> out;
+        HKEY k = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, kSettingsKey, 0, KEY_READ, &k) != ERROR_SUCCESS) return out;
+        std::vector<wchar_t> name(16384);   // (as long as a value's name can be)
+        for (DWORD i = 0;; ++i)
+        {
+            DWORD n = (DWORD)name.size(), type = 0, v = 0, size = sizeof(v);
+            const LONG e = RegEnumValueW(k, i, name.data(), &n, nullptr, &type, reinterpret_cast<BYTE*>(&v), &size);
+            if (e == ERROR_MORE_DATA) continue;   // (one with more in it than a number)
+            if (e != ERROR_SUCCESS) break;
+            const std::wstring s(name.data(), n);
+            if (type == REG_DWORD && v && s.compare(0, kPrefix.size(), kPrefix) == 0) out.push_back(s.substr(kPrefix.size()));
+        }
+        RegCloseKey(k);
+        return out;
+    }
+    void WriteAstraAdded(const std::wstring& exe, bool on)
+    {
+        const std::wstring name = L"AstraAdded " + exe;
+        if (on) WriteDword(kSettingsKey, name.c_str(), 1);
+        else    RegDeleteKeyValueW(HKEY_CURRENT_USER, kSettingsKey, name.c_str());
+    }
     bool ReadGetBetas() { return ReadDword(kSettingsKey, L"GetBetas", 0) != 0; }
     void WriteGetBetas(bool on) { WriteDword(kSettingsKey, L"GetBetas", on ? 1 : 0); }
     bool ReadOutputSwapEyes(){ return ReadDword(kSettingsKey, L"OutputSwapEyes", 0) != 0; }

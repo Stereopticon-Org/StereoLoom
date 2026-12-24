@@ -5,6 +5,7 @@
 
 #include <windows.h>   // RECT
 #include <string>
+#include <vector>
 
 namespace srw::Settings
 {
@@ -180,9 +181,9 @@ namespace srw::Settings
     // abxylute 3D One the built-in screen, else the primary). OutputDisplay.
     std::wstring ReadOutputDisplay();
     void WriteOutputDisplay(const std::wstring& device);
-    // The abxylute 3D One: a program (its whole path) that was put on AstraDepth3D's list
-    // from here, so may be taken off it from here. "AstraAdded <path>".
-    bool ReadAstraAdded(const std::wstring& exe);
+    // The abxylute 3D One: the programs (whole paths) put on AstraDepth3D's list from
+    // here, so to be taken off it from here. "AstraAdded <path>".
+    std::vector<std::wstring> ReadAstraAdded();
     void WriteAstraAdded(const std::wstring& exe, bool on);
     // Anaglyph output: the glasses' colours (0 red / cyan, 1 green / magenta, 2 amber /
     // blue) and how colour is kept (0 Optimised, 1 Colour, 2 Half Colour, 3 Grey).

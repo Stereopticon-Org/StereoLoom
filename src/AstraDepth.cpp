@@ -143,34 +143,37 @@ namespace
     }
 
     // The change itself, as administrator.
-    int Apply(const std::string& entry, bool on)
+    int Apply(const std::vector<std::string>& entries, bool on)
     {
-        if (!AstraList::ValidEntry(entry)) return kBadCommand;
+        if (entries.empty()) return kBadCommand;
+        for (const std::string& e : entries) if (!AstraList::ValidEntry(e)) return kBadCommand;
         const std::wstring dir = Dir();
         if (dir.empty()) return kNotHere;
         const std::wstring list = dir + L"\\gamelist.json";
         std::string text;
         if (!ReadAll(list, text) || !AstraList::Readable(text)) return kNotAList;
-        // (Stereo Loom itself has to be side by side, whatever it was put down as.)
-        const size_t cut = entry.find('\\');
-        std::string type;
-        const bool there = AstraList::Find(text, entry, &type);
-        if (on && there && type != "1")
+        int out = kOk;
+        bool changed = false;
+        for (const std::string& entry : entries)
         {
-            if (_stricmp(entry.c_str() + cut + 1, FileName(OwnExe()).c_str()) != 0) return kOtherType;
-            AstraList::Remove(text, entry);
+            // (Stereo Loom itself has to be side by side, whatever it was put down as.)
+            std::string type;
+            if (on && AstraList::Find(text, entry, &type) && type != "1")
+            {
+                if (_stricmp(entry.c_str() + entry.find('\\') + 1, FileName(OwnExe()).c_str()) != 0) { out = kOtherType; continue; }
+                AstraList::Remove(text, entry);
+            }
+            const AstraList::Result r = on ? AstraList::Add(text, entry) : AstraList::Remove(text, entry);
+            if (r == AstraList::Result::NotAList) return kNotAList;
+            changed = changed || r == AstraList::Result::Done;
         }
-        const AstraList::Result r = on ? AstraList::Add(text, entry) : AstraList::Remove(text, entry);
-        if (r == AstraList::Result::NotAList) return kNotAList;
+        if (!changed) return out;
         // (Closed first, so that it can't write the list over ours.)
         const bool wasRunning = !Processes().empty();
         bool wasAdmin = false;
-        int out = Close(dir, wasAdmin) ? 0 : kStillOpen;
-        if (r == AstraList::Result::Done)
-        {
-            CopyFileW(list.c_str(), (list + L".stereoloom-backup").c_str(), TRUE);   // (TRUE: only where there is none)
-            if (!WriteAll(list, text)) out |= kNotWritten;
-        }
+        if (!Close(dir, wasAdmin)) out |= kStillOpen;
+        CopyFileW(list.c_str(), (list + L".stereoloom-backup").c_str(), TRUE);   // (TRUE: only where there is none)
+        if (!WriteAll(list, text)) out = (out & ~kResult) | kNotWritten;
         // Started again with the rights it had. (As the user: this process can't do
         // that, the one that asked can.)
         if (!(out & kStillOpen) && (on || wasRunning) && !(wasAdmin && Launch(dir))) out |= kStartIt;
@@ -227,36 +230,49 @@ bool Start(std::string& msg)
     return ok;
 }
 
-bool SetListed(const std::wstring& exe, bool on, std::string& msg)
+bool SetListed(const std::vector<std::wstring>& exes, bool on, std::string& msg)
 {
-    const std::string name = FileName(exe);
-    std::string entry;
     const std::wstring dir = Dir();
     if (dir.empty()) { msg = "AstraDepth3D is not installed on this PC. It is on abxylute's download page for the 3D One."; return false; }
-    if (!EntryOf(exe, entry, msg)) return false;
-    const Listing before = ListingOf(exe);
-    if (before == Listing::NoList) { msg = "AstraDepth3D's list (gamelist.json) is missing, or in a form Stereo Loom does not know."; return false; }
-    const std::string listed = name + " is on AstraDepth3D's list as side by side. Press Ctrl+Up (or the 3D button) for its 3D.";
-    const std::string notListed = name + " is off AstraDepth3D's list.";
-    if (!on && before == Listing::NotListed) { msg = notListed; return true; }
-    if (on && before == Listing::SideBySide)   // (as wanted already: only running is needed)
+    if (ListingOf(OwnExe()) == Listing::NoList) { msg = "AstraDepth3D's list (gamelist.json) is missing, or in a form Stereo Loom does not know."; return false; }
+    // What there is to change, and its names for the user.
+    std::vector<std::wstring> todo;
+    std::string names, args;
+    std::vector<std::string> entries;
+    for (const std::wstring& exe : exes)
     {
-        const bool ok = Start(msg);
-        if (ok) msg = listed;
-        return ok;
+        const std::string name = FileName(exe);
+        std::string entry;
+        if (!EntryOf(exe, entry, msg)) { if (on) return false; continue; }   // (never put on it, so nothing to take off)
+        const Listing is = ListingOf(exe);
+        if (on && is == Listing::Other && _wcsicmp(exe.c_str(), OwnExe().c_str()) != 0)
+        {
+            msg = "AstraDepth3D's list already has " + name + " as something other than side by side; it was left as it is.";
+            return false;
+        }
+        names += (names.empty() ? "" : ", ") + name;
+        if (is == (on ? Listing::SideBySide : Listing::NotListed)) continue;
+        todo.push_back(exe); entries.push_back(entry);
+        args += " \"" + entry + "\"";
     }
-    const std::string kept = "AstraDepth3D's list already has " + name + " as something other than side by side; it was left as it is.";
-    if (on && before == Listing::Other && _wcsicmp(exe.c_str(), OwnExe().c_str()) != 0) { msg = kept; return false; }
+    const std::string said = names.empty() ? std::string("There was nothing on AstraDepth3D's list to take off.")
+                                           : (on ? "On AstraDepth3D's list as side by side: " : "Off AstraDepth3D's list: ") + names + ".";
+    if (todo.empty())   // (as wanted already: only running is needed)
+    {
+        if (on && !Start(msg)) return false;
+        msg = said;
+        return true;
+    }
 
     DWORD code = 0;
-    if (IsAdministrator(GetCurrentProcess())) code = (DWORD)Apply(entry, on);
+    if (IsAdministrator(GetCurrentProcess())) code = (DWORD)Apply(entries, on);
     else
     {
         const std::wstring self = OwnExe();
-        const std::wstring args = std::wstring(L"--astradepth ") + (on ? L"add" : L"remove") + L" \"" + std::wstring(entry.begin(), entry.end()) + L"\"";
+        const std::wstring line = std::wstring(L"--astradepth ") + (on ? L"add" : L"remove") + std::wstring(args.begin(), args.end());
         SHELLEXECUTEINFOW sei{ sizeof(sei) };
         sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
-        sei.lpVerb = L"runas"; sei.lpFile = self.c_str(); sei.lpParameters = args.c_str(); sei.nShow = SW_HIDE;
+        sei.lpVerb = L"runas"; sei.lpFile = self.c_str(); sei.lpParameters = line.c_str(); sei.nShow = SW_HIDE;
         if (!ShellExecuteExW(&sei) || !sei.hProcess)
         {
             msg = GetLastError() == ERROR_CANCELLED ? "Administrator approval was cancelled; nothing was changed." : "Could not start the administrator step.";
@@ -268,22 +284,17 @@ bool SetListed(const std::wstring& exe, bool on, std::string& msg)
         CloseHandle(sei.hProcess);
     }
     // (What the list says now is what counts.)
-    const Listing now = ListingOf(exe);
-    const bool done = on ? now == Listing::SideBySide : now == Listing::NotListed;
-    Log("AstraDepth3D: %s '%s': answer 0x%X, %s", on ? "add" : "remove", entry.c_str(), (unsigned)code, done ? "done" : "NOT done");
+    bool done = true;
+    for (const std::wstring& exe : todo) done = done && ListingOf(exe) == (on ? Listing::SideBySide : Listing::NotListed);
+    Log("AstraDepth3D: %s%s: answer 0x%X, %s", on ? "add" : "remove", args.c_str(), (unsigned)code, done ? "done" : "NOT done");
     if (code & kStartIt) Launch(dir);
     if (!done)
     {
-        switch (code & kResult)
-        {
-        case kOtherType: msg = kept; break;
-        case kNotAList:  msg = "AstraDepth3D's list (gamelist.json) is in a form Stereo Loom does not know; it was left as it is."; break;
-        default:         msg = "AstraDepth3D's list could not be changed."; break;
-        }
+        msg = (code & kResult) == kNotAList ? "AstraDepth3D's list (gamelist.json) is in a form Stereo Loom does not know; it was left as it is."
+                                            : "AstraDepth3D's list could not be changed.";
         return false;
     }
-    if (code & kStillOpen) msg = "AstraDepth3D's list is changed, but AstraDepth3D could not be closed. Close it and start it again.";
-    else msg = on ? listed : notListed;
+    msg = (code & kStillOpen) ? "AstraDepth3D's list is changed, but AstraDepth3D could not be closed. Close it and start it again." : said;
     return true;
 }
 
@@ -324,11 +335,18 @@ int RunElevatedPart(const char* cmdLine)
     if (!cmdLine || strncmp(cmdLine, "--astradepth ", 13) != 0) return -1;
     std::string rest = cmdLine + 13;
     bool on = false;
-    if (rest.compare(0, 5, "add \"") == 0) { on = true; rest.erase(0, 5); }
-    else if (rest.compare(0, 8, "remove \"") == 0) rest.erase(0, 8);
+    if (rest.compare(0, 4, "add ") == 0) { on = true; rest.erase(0, 4); }
+    else if (rest.compare(0, 7, "remove ") == 0) rest.erase(0, 7);
     else return kBadCommand;
-    const size_t end = rest.find('"');
-    if (end == std::string::npos || rest.find_first_not_of(" \t", end + 1) != std::string::npos) return kBadCommand;
-    return Apply(rest.substr(0, end), on);
+    // (Then the programs, each in quotes, and nothing else.)
+    std::vector<std::string> entries;
+    for (size_t at = rest.find_first_not_of(" \t"); at != std::string::npos; at = rest.find_first_not_of(" \t", at))
+    {
+        const size_t end = rest[at] == '"' ? rest.find('"', at + 1) : std::string::npos;
+        if (end == std::string::npos) return kBadCommand;
+        entries.push_back(rest.substr(at + 1, end - at - 1));
+        at = end + 1;
+    }
+    return Apply(entries, on);
 }
 }

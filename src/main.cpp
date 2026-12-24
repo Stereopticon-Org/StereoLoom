@@ -3538,6 +3538,37 @@ namespace
         if (front && front != app.hwnd && IsOwnProcessWindow(front)) SetWindowPos(app.hwnd, front, 0, 0, 0, 0, kStay);
     }
 
+    // For the log only: the windows AstraDepth3D has up, when they change. Whether its 3D
+    // is on can't be asked; a window that comes and goes with it would tell.
+    void LogAstraWindows(AppState& app)
+    {
+        static ULONGLONG s_next = 0;
+        static std::string s_last = "?";
+        static std::map<DWORD, bool> s_isIt;   // (each process asked for its name once)
+        if (!AstraOutput(app) || GetTickCount64() < s_next) return;
+        s_next = GetTickCount64() + 1000;
+        std::string now;
+        for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT))
+        {
+            if (!IsWindowVisible(h)) continue;
+            DWORD pid = 0;
+            GetWindowThreadProcessId(h, &pid);
+            auto it = s_isIt.find(pid);
+            if (it == s_isIt.end()) it = s_isIt.emplace(pid, IsAstraDepthWindow(h)).first;
+            if (!it->second) continue;
+            char cls[64] = {}, one[200];
+            RECT r{};
+            GetClassNameA(h, cls, sizeof(cls));
+            GetWindowRect(h, &r);
+            snprintf(one, sizeof(one), " [%s %ld,%ld %ldx%ld ex 0x%lX%s]", cls, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                     (unsigned long)GetWindowLongPtr(h, GWL_EXSTYLE), IsCloaked(h) ? " cloaked" : "");
+            now += one;
+        }
+        if (now == s_last) return;
+        s_last = now;
+        Log("abxylute 3D One: AstraDepth3D's windows now:%s", now.empty() ? " none" : now.c_str());
+    }
+
     // Put the weave back on top if a fullscreen app/game on the SR display
     // has pushed itself above it. Only fullscreen-sized, non-shell windows
     // count, so Start, flyouts, tray menus, tooltips and Stereo Loom's own panel
@@ -4039,10 +4070,30 @@ namespace
         Zondision::SetBlackoutEnabled(Settings::ReadZondisionBlackout());
         app.weaver.SetDepthLayout((app.rgbdFlags & 1) != 0, (app.rgbdFlags & 2) != 0);
     }
+    // The abxylute 3D One's AstraDepth3D is on this PC. Without it that output is plain
+    // Side-by-Side (Half), with all that goes with it (the whole screen as the source,
+    // Looking Glass, any display). Looked at again every 2 s; running from a folder of
+    // its own only while nothing is woven (going through the processes takes a moment).
+    bool AstraHere(const AppState& app)
+    {
+        static std::atomic<ULONGLONG> s_next{ 0 };
+        static std::atomic<int> s_here{ -1 };
+        const ULONGLONG now = GetTickCount64();
+        if (now >= s_next.load())
+        {
+            s_next = now + 2000;
+            int here = AstraDepth::Installed() ? 1 : 0;
+            if (!here) here = app.weavingEnabled && s_here.load() >= 0 ? s_here.load() : AstraDepth::Running() ? 1 : 0;
+            if (s_here.exchange(here) != here)
+                Log("abxylute 3D One: AstraDepth3D %s", here ? "found" : "not found -- plain side by side (half) instead");
+        }
+        return s_here.load() == 1;
+    }
     DisplayOutput WantedOutput(AppState& app)
     {
         DisplayOutput o = (DisplayOutput)Settings::ReadDisplayOutput();
         if (o == DisplayOutput::SR && app.srStandIn != DisplayOutput::SR) o = app.srStandIn;
+        if (o == DisplayOutput::AstraDepth && !AstraHere(app)) o = DisplayOutput::SideBySide;
         return o;
     }
     // The weave window is kept out of screen captures, or the capture of the screen it is
@@ -9189,18 +9240,26 @@ namespace
             static std::atomic<bool> s_busy{ false };
             if (!app || s_busy.exchange(true)) return 0;
             const UINT what = (UINT)wParam;
-            const std::wstring exe = what >= 2 ? AstraDepth::ExeOf(app->sourceWindow) : AstraDepth::OwnExe();
-            std::thread([hwnd, what, exe]() {
-                std::string msg = "That program has closed.";
+            const std::wstring shown = app->source == SourceKind::CaptureWindow ? AstraDepth::ExeOf(app->sourceWindow) : std::wstring();
+            std::thread([hwnd, what, shown]() {
+                using AstraDepth::Listing;
+                std::string msg;
                 bool ok = false;
                 if (what == 1) ok = AstraDepth::Start(msg);
-                else if (!exe.empty())
+                else if (what == 0)
                 {
-                    // (Only what was put on the list from here is ever taken off it.)
-                    const bool on = what != 3, there = AstraDepth::ListingOf(exe) == AstraDepth::Listing::SideBySide;
-                    if (on || Settings::ReadAstraAdded(exe)) ok = AstraDepth::SetListed(exe, on, msg);
-                    else msg = "That program was on AstraDepth3D's list before Stereo Loom; it was left there.";
-                    if (ok && what >= 2 && on != there) Settings::WriteAstraAdded(exe, on);
+                    // (What was not there before is kept in the settings: only that is ever taken off again.)
+                    std::vector<std::wstring> exes{ AstraDepth::OwnExe() }, added;
+                    if (!shown.empty() && AstraDepth::ListingOf(shown) == Listing::NotListed) exes.push_back(shown);
+                    for (const std::wstring& e : exes) if (AstraDepth::ListingOf(e) != Listing::SideBySide) added.push_back(e);
+                    ok = AstraDepth::SetListed(exes, true, msg);
+                    for (const std::wstring& e : added) if (AstraDepth::ListingOf(e) == Listing::SideBySide) Settings::WriteAstraAdded(e, true);
+                }
+                else
+                {
+                    const std::vector<std::wstring> exes = Settings::ReadAstraAdded();
+                    ok = AstraDepth::SetListed(exes, false, msg);
+                    if (ok) for (const std::wstring& e : exes) Settings::WriteAstraAdded(e, false);
                 }
                 NOTIFYICONDATAA nid{ sizeof(nid) };
                 nid.hWnd = hwnd; nid.uID = 1; nid.uFlags = NIF_INFO; nid.dwInfoFlags = ok ? NIIF_INFO : NIIF_WARNING;
@@ -10658,6 +10717,7 @@ static void LoopBody(AppState& app, bool frame, bool panel)
             {
                 s_lastWeaveZCheckMs = nowMs;
                 UpdateAstraOrder(app);
+                LogAstraWindows(app);
                 KeepWeaveAboveFullscreenApps(app);
             }
         }

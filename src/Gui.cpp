@@ -2462,7 +2462,7 @@ bool Gui::Render(GuiState& state)
                     char devA[64] = {};
                     WideCharToMultiByte(CP_UTF8, 0, s_dev.c_str(), -1, devA, sizeof(devA) - 1, nullptr, nullptr);
                     const char* const autoLabel = cur == (int)DisplayOutput::Zondision  ? "Automatic (the Zondision display)" :
-                                                  cur == (int)DisplayOutput::AstraDepth ? "Automatic (the built-in screen)" : "Automatic (primary)";
+                                                  cur == (int)DisplayOutput::AstraDepth && state.astraOutput ? "Automatic (the built-in screen)" : "Automatic (primary)";
                     const char* devLabel = autoLabel;
                     for (const MonEntry& m : s_outMons) if (devA[0] && _stricmp(m.gdi, devA) == 0) devLabel = m.label;
                     row("Display", "Which display the 3D goes to.");
@@ -2605,8 +2605,8 @@ bool Gui::Render(GuiState& state)
                     ImGui::TextDisabled("No SR Platform on this PC: Anaglyph (or a Zondision display, or the abxylute 3D One's screen) is used instead.");
                     ImGui::PopTextWrapPos();
                 }
-                // The abxylute 3D One: is its AstraDepth3D here, running, and told that Stereo
-                // Loom's picture is side by side (AstraDepth.h).
+                // The abxylute 3D One: is its AstraDepth3D here and running; and Force Side by
+                // Side, for when it does not take the picture as that by itself (AstraDepth.h).
                 if (cur == (int)DisplayOutput::AstraDepth)
                 {
                     using Listing = AstraDepth::Listing;
@@ -2619,51 +2619,40 @@ bool Gui::Render(GuiState& state)
                         // (A list read and the processes gone through: every 2 s, not every frame.)
                         s_aNext = GetTickCount64() + 2000;
                         s_aExe  = state.sourceExe;
+                        s_aRuns = AstraDepth::Running();
                         s_aHere = AstraDepth::Installed();
-                        s_aRuns = s_aHere && AstraDepth::Running();
                         s_aSelf = s_aHere ? AstraDepth::ListingOf(AstraDepth::OwnExe()) : Listing::NoList;
                         s_aProg = s_aHere && !s_aExe.empty() ? AstraDepth::ListingOf(s_aExe) : Listing::NoList;
-                        s_aOurs = !s_aExe.empty() && Settings::ReadAstraAdded(s_aExe);
+                        s_aOurs = !Settings::ReadAstraAdded().empty();
                     }
                     ImGui::PushTextWrapPos(0.0f);
-                    if (!s_aHere)
-                        ImGui::TextDisabled("AstraDepth3D was not found. It comes with the 3D One (and is on abxylute's download page), and is what makes the 3D on its screen.");
-                    else if (s_aSelf == Listing::NoList)
-                        ImGui::TextDisabled("AstraDepth3D's list of programs (gamelist.json) is missing, or in a form Stereo Loom does not know.");
-                    else if (s_aSelf != Listing::SideBySide)
-                        ImGui::TextDisabled("AstraDepth3D has to be told once that Stereo Loom's picture is side by side already.");
+                    if (!s_aHere && !s_aRuns)
+                        ImGui::TextDisabled("AstraDepth3D was not found, so this is plain Side-by-Side (Half). It comes with the 3D One, and is on abxylute's download page.");
                     else if (!s_aRuns)
-                        ImGui::TextDisabled("AstraDepth3D is not running.");
+                        ImGui::TextDisabled("AstraDepth3D is not running: the picture stays side by side until it is.");
                     else
-                        ImGui::TextDisabled("Ready. Make the video or game full screen, then turn AstraDepth3D's 3D on with Ctrl+Up or the "
-                                            "3D button. Turn it off the same way to use this panel.");
+                        ImGui::TextDisabled("Ready. Make the video or game full screen, then turn the 3D on with the handheld's 3D switch or "
+                                            "Ctrl+Up. Turn it off the same way to use this panel.");
                     ImGui::PopTextWrapPos();
-                    if (s_aHere && s_aSelf != Listing::NoList && s_aSelf != Listing::SideBySide)
+                    if (s_aHere && !s_aRuns && ImGui::Button("Start AstraDepth3D", ImVec2(-FLT_MIN, 0)))
+                        PostMessageA(m_mainHwnd, WM_APP_ASTRA, 1, 0);
+                    if (s_aSelf != Listing::NoList)
                     {
-                        if (ImGui::Button("Set Up AstraDepth3D", ImVec2(-FLT_MIN, 0))) PostMessageA(m_mainHwnd, WM_APP_ASTRA, 0, 0);
-                        otip("Puts Stereo Loom on AstraDepth3D's list of side by side programs, then closes AstraDepth3D and starts it "
-                             "again so that it reads the list. Windows asks for administrator approval (the list is in Program Files; "
-                             "a copy of it as it was is kept beside it). Needed again if Stereo Loom is moved to another folder.");
-                    }
-                    else if (s_aHere && s_aSelf == Listing::SideBySide && !s_aRuns)
-                    {
-                        if (ImGui::Button("Start AstraDepth3D", ImVec2(-FLT_MIN, 0))) PostMessageA(m_mainHwnd, WM_APP_ASTRA, 1, 0);
-                    }
-                    // The program being shown on the list too: AstraDepth3D may go by the one in front.
-                    if (s_aSelf == Listing::SideBySide && !s_aExe.empty() && s_aProg != Listing::NoList)
-                    {
-                        const bool on = s_aProg == Listing::SideBySide, fixed = s_aProg == Listing::Other || (on && !s_aOurs);
+                        // (On: Stereo Loom and the program being shown are both on the list. One that is
+                        // there as something else is left alone.)
+                        const bool on = s_aSelf == Listing::SideBySide && (s_aExe.empty() || s_aProg != Listing::NotListed);
+                        const bool fixed = on && !s_aOurs;
                         ImGui::AlignTextToFramePadding();
-                        ImGui::Text("List %s Too", AstraDepth::FileName(s_aExe).c_str());
-                        otip(fixed ? "AstraDepth3D's list has this program already; Stereo Loom leaves that as it is."
-                                   : "Only if the 3D looks wrong while this program is shown (each half of the screen with a flat picture, or the "
-                                     "two pictures side by side made into 3D by AI): AstraDepth3D may be going by the program in front, not by "
-                                     "Stereo Loom's picture over it. This puts the program on its list as side by side as well; turn it off to "
-                                     "take it off again. AstraDepth3D is restarted, and Windows asks for administrator approval.");
+                        ImGui::TextUnformatted("Force Side by Side");
+                        otip(fixed ? "AstraDepth3D's list has these programs as side by side already, not put there by Stereo Loom."
+                                   : "Only if the 3D looks wrong: each half of the screen with its own flat picture, or the two pictures "
+                                     "made into 3D by AI. Puts Stereo Loom and the program it is showing on AstraDepth3D's own list of "
+                                     "side by side programs, and restarts AstraDepth3D. Windows asks for administrator approval. "
+                                     "Turn it off to take them off again.");
                         ImGui::SameLine();
                         ImGui::SetCursorPosX(ImGui::GetWindowWidth() - RowToggleW() - ImGui::GetStyle().WindowPadding.x);
                         if (fixed) ImGui::BeginDisabled();
-                        if (ToggleSwitch("##astraprog", on)) PostMessageA(m_mainHwnd, WM_APP_ASTRA, on ? 3 : 2, 0);
+                        if (ToggleSwitch("##astraforce", on)) PostMessageA(m_mainHwnd, WM_APP_ASTRA, on ? 2 : 0, 0);
                         if (fixed) ImGui::EndDisabled();
                     }
                 }
