@@ -8,19 +8,25 @@
 // over the whole screen (DisplayOutput::AstraDepth) and leaves the weave to it. A
 // flat picture AstraDepth3D makes 3D by AI instead.
 //
-// None of this is documented, and what is known of how it tells the two apart does
-// not agree: a hands-on review (tridimensional.info, 2026) found side by side taken
-// as that by itself, with nothing but the handheld's 3D switch; nautymac's Flato3D
-// found a game left split in two halves until it was in gamelist.json, the list beside
-// AstraDepth3D.exe, with "type": "1". So nothing is changed there to begin with, and
-// the panel's Force Side by Side puts Stereo Loom, and the program it shows, on that
-// list (SetListed).
+// None of this is documented, but for its manual: a side by side picture in full
+// screen becomes 3D with the 3D switch, anything else is made 3D by AI. The rest is as
+// found in AstraDepth3D 1.1.29.138, from abxylute's download page:
+//   - it weaves the whole of the main screen, as a screen capture has it;
+//   - its 3D comes on only with a window over all of that screen, the taskbar not in
+//     sight, and goes off again when another window comes over it;
+//   - side by side or flat is settled once, when the 3D goes on (or is asked for again):
+//     by gamelist.json, the list beside AstraDepth3D.exe ("type" 1 side by side, 2 made
+//     3D by AI; read when it starts), going by the program whose window is uppermost --
+//     Stereo Loom's own, on this output -- and by the look of the picture for one that
+//     is not on it. Ctrl+T turns it over. There is no other layout: not top and bottom.
+// So nothing on that list has to be changed; the panel's Force Side by Side puts
+// Stereo Loom there, for when the look of it is not enough (SetListed).
 //
-// The list's form and meaning, and that it is read only when AstraDepth3D starts, are
-// from Flato3D (checked there on a 3D One); Ctrl+Up, its 3D on and off, from nautymac's
-// OnePad. Both MIT, see THIRD_PARTY_NOTICES.txt:
+// Its 3D is turned on and off, and asked about, over its local interface: AstraLink.h.
+//
+// The list, and Ctrl+Up for its 3D on and off, were worked out before that by nautymac,
+// for Flato3D and OnePad. Both MIT, see THIRD_PARTY_NOTICES.txt:
 //   https://github.com/nautymac/Flato3D-SR   https://github.com/nautymac/OnePad
-// Whether its 3D is on now can't be asked: Ctrl+Up only turns it over.
 // Nothing of AstraDepth3D's is included, or changed beyond that list.
 #pragma once
 
@@ -40,9 +46,8 @@ namespace srw::AstraDepth
     enum class Listing { NoList, NotListed, SideBySide, Other };
     Listing ListingOf(const std::wstring& exe);
 
-    // This program's own path, and the one a window belongs to ("" when not known).
+    // This program's own path.
     std::wstring OwnExe();
-    std::wstring ExeOf(HWND window);
     std::string  FileName(const std::wstring& exe);   // (for the user: "Game.exe")
 
     // Puts programs (whole paths) on the list as side by side, or takes them off, then

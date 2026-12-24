@@ -2611,18 +2611,15 @@ bool Gui::Render(GuiState& state)
                 {
                     using Listing = AstraDepth::Listing;
                     static bool s_aHere = false, s_aRuns = false, s_aOurs = false;
-                    static Listing s_aSelf = Listing::NoList, s_aProg = Listing::NoList;
-                    static std::wstring s_aExe;
+                    static Listing s_aSelf = Listing::NoList;
                     static ULONGLONG s_aNext = 0;
-                    if (GetTickCount64() >= s_aNext || s_aExe != state.sourceExe)
+                    if (GetTickCount64() >= s_aNext)
                     {
                         // (A list read and the processes gone through: every 2 s, not every frame.)
                         s_aNext = GetTickCount64() + 2000;
-                        s_aExe  = state.sourceExe;
                         s_aRuns = AstraDepth::Running();
                         s_aHere = AstraDepth::Installed();
                         s_aSelf = s_aHere ? AstraDepth::ListingOf(AstraDepth::OwnExe()) : Listing::NoList;
-                        s_aProg = s_aHere && !s_aExe.empty() ? AstraDepth::ListingOf(s_aExe) : Listing::NoList;
                         s_aOurs = !Settings::ReadAstraAdded().empty();
                     }
                     ImGui::PushTextWrapPos(0.0f);
@@ -2630,25 +2627,25 @@ bool Gui::Render(GuiState& state)
                         ImGui::TextDisabled("AstraDepth3D was not found, so this is plain Side-by-Side (Half). It comes with the 3D One, and is on abxylute's download page.");
                     else if (!s_aRuns)
                         ImGui::TextDisabled("AstraDepth3D is not running: the picture stays side by side until it is.");
+                    else if (state.astra3D != 0)
+                        ImGui::TextDisabled("Ready. Make the video or game full screen, then turn Stereo Loom on: the 3D comes on with it. The "
+                                            "handheld's 3D switch turns both off and on again.");
                     else
-                        ImGui::TextDisabled("Ready. Make the video or game full screen, then turn the 3D on with the handheld's 3D switch or "
-                                            "Ctrl+Up. Turn it off the same way to use this panel.");
+                        ImGui::TextDisabled("Make the video or game full screen and turn Stereo Loom on, then turn the 3D on with the "
+                                            "handheld's 3D switch or Ctrl+Up.");
                     ImGui::PopTextWrapPos();
                     if (s_aHere && !s_aRuns && ImGui::Button("Start AstraDepth3D", ImVec2(-FLT_MIN, 0)))
                         PostMessageA(m_mainHwnd, WM_APP_ASTRA, 1, 0);
                     if (s_aSelf != Listing::NoList)
                     {
-                        // (On: Stereo Loom and the program being shown are both on the list. One that is
-                        // there as something else is left alone.)
-                        const bool on = s_aSelf == Listing::SideBySide && (s_aExe.empty() || s_aProg != Listing::NotListed);
-                        const bool fixed = on && !s_aOurs;
+                        const bool on = s_aSelf == Listing::SideBySide, fixed = on && !s_aOurs;
                         ImGui::AlignTextToFramePadding();
                         ImGui::TextUnformatted("Force Side by Side");
-                        otip(fixed ? "AstraDepth3D's list has these programs as side by side already, not put there by Stereo Loom."
-                                   : "Only if the 3D looks wrong: each half of the screen with its own flat picture, or the two pictures "
-                                     "made into 3D by AI. Puts Stereo Loom and the program it is showing on AstraDepth3D's own list of "
-                                     "side by side programs, and restarts AstraDepth3D. Windows asks for administrator approval. "
-                                     "Turn it off to take them off again.");
+                        otip(fixed ? "AstraDepth3D's list has Stereo Loom as side by side already, not put there by Stereo Loom."
+                                   : "AstraDepth3D looks at the picture when the 3D goes on, to tell side by side from flat. Turn this on if it "
+                                     "gets that wrong (on a dark or still loading screen, say): it puts Stereo Loom on AstraDepth3D's own list "
+                                     "of side by side programs, and restarts AstraDepth3D. Windows asks for administrator approval. Turn it "
+                                     "off to take it off again. Needed again if Stereo Loom is moved to another folder.");
                         ImGui::SameLine();
                         ImGui::SetCursorPosX(ImGui::GetWindowWidth() - RowToggleW() - ImGui::GetStyle().WindowPadding.x);
                         if (fixed) ImGui::BeginDisabled();

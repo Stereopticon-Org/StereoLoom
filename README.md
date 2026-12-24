@@ -109,20 +109,19 @@ the stereo format, Gaussian Splats) works the same whichever is chosen.
 - **abxylute 3D One** (experimental: not yet tried on the handheld itself): the
   glasses-free 3D handheld's own screen. There is no SDK for it; the
   **AstraDepth3D** that comes with it follows your eyes and weaves whatever fills
-  the screen, so Stereo Loom fills the screen with side by side 3D and leaves the
-  weave to it. Every input format works (top and bottom, anaglyph, interleaved,
-  Gaussian Splats and the rest).
+  the screen. It takes one layout, half side by side (anything else it makes 3D by
+  AI, as a flat picture), so Stereo Loom turns every input format into that (top and
+  bottom, anaglyph, interleaved, full side by side, Gaussian Splats and the rest),
+  fills the screen with it and has AstraDepth3D turn its 3D on.
   1. In Display Output choose **abxylute 3D One**.
   2. Open the video or game, full screen, and turn Stereo Loom on (Ctrl+Alt+W), or
-     open the file in Stereo Loom itself.
-  3. Turn the 3D on with the handheld's **3D switch** or **Ctrl+Up**
-     (AstraDepth3D's). Turn it off the same way to use Stereo Loom's panel or the
-     desktop.
+     open the file in Stereo Loom itself. The 3D comes on with it.
 
-  Stereo Loom's own switch and the 3D switch are separate: the first puts up the
-  side by side picture, the second weaves it. If the 3D looks wrong (each half of
-  the screen with its own flat picture), turn on **Force Side by Side** under the
-  setting: it puts Stereo Loom and the program it is showing on AstraDepth3D's own
+  The handheld's **3D switch** (or Ctrl+Up) turns both off and on again. The 3D goes
+  off while Stereo Loom's panel or another window is in front, and comes back
+  after. AstraDepth3D looks at the picture when the 3D goes on, to tell side by side
+  from flat; if it gets that wrong (on a dark or loading screen, say), turn on
+  **Force Side by Side** under the setting: it puts Stereo Loom on AstraDepth3D's own
   list of side by side programs (`gamelist.json`, backed up first) and restarts
   AstraDepth3D, and Windows asks for administrator approval. On this output Stereo
   Loom shows the program in front rather than the screen, and Looking Glass and

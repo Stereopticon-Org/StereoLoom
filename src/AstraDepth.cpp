@@ -191,17 +191,6 @@ std::wstring OwnExe()
     return std::wstring(p.data(), n);
 }
 
-std::wstring ExeOf(HWND window)
-{
-    DWORD pid = 0;
-    if (window) GetWindowThreadProcessId(window, &pid);
-    const HANDLE p = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
-    if (!p) return std::wstring();
-    const std::wstring path = PathOf(p);
-    CloseHandle(p);
-    return path;
-}
-
 std::string FileName(const std::wstring& exe)
 {
     const size_t cut = exe.find_last_of(L'\\');

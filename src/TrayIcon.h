@@ -65,8 +65,8 @@ namespace srw
     constexpr UINT WM_APP_UPDATE_DOWNLOADED = WM_APP + 13;
 
     // Panel -> main: the abxylute 3D One's AstraDepth3D (AstraDepth.h). wParam: 0 put
-    // Stereo Loom and the program being shown on its list, 1 start it, 2 take off its
-    // list all that was put there from here.
+    // Stereo Loom on its list, 1 start it, 2 take off its list what was put there from
+    // here.
     constexpr UINT WM_APP_ASTRA = WM_APP + 14;
 
     // Menu command IDs (also reused as WM_COMMAND ids from the popup menu).

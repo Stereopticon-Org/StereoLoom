@@ -202,6 +202,8 @@ add_executable(StereoLoom WIN32
     src/AstraDepth.h
     src/AstraList.cpp
     src/AstraList.h
+    src/AstraLink.cpp
+    src/AstraLink.h
     src/Vision3D.cpp
     src/Vision3D.h
     src/KatangaOutput.cpp

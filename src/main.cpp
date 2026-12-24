@@ -8,6 +8,7 @@
 #include "SRWeaver.h"
 #include "Zondision.h"
 #include "AstraDepth.h"
+#include "AstraLink.h"
 #include "TrayIcon.h"
 #include "UpdateChecker.h"
 #include "Capture.h"
@@ -1033,6 +1034,14 @@ namespace
         DisplayOutput srStandIn = DisplayOutput::SR;
         bool       hideFromCapture = true;  // (the weave window kept out of screen captures: ApplyCaptureVisibility; off with -noexclude)
         bool       astraTop = true;         // (abxylute 3D One: the picture is over everything -- AstraOnTop)
+        // ... and AstraDepth3D's 3D kept in step with ours: UpdateAstra3D.
+        bool       astraUsed = false;       // that output was in use at the last look
+        bool       astraWeaving = false;    // ... and weaving on
+        bool       astraWasOn = false;      // its 3D has been on with this picture up
+        bool       astraAsk = false;        // its 3D is wanted, once the picture has been up a moment
+        int        astraAsks = 0;           // ... asked for so many times
+        ULONGLONG  astraAskAt = 0, astraOffAt = 0;
+        bool       astraPaused = false;     // put away by the handheld's 3D switch: comes back with it
         ULONGLONG  displayChangedAtMs = 0;
         ULONGLONG  srReconnectAtMs = 0;     // (the last session restart for the SR display coming back)  // (WM_DISPLAYCHANGE: when; HandleDisplayChange once it settles)
         double     paceHz = 0.0;            // (the refresh rate the renderer paces for: the SR display's current one)
@@ -3536,37 +3545,6 @@ namespace
         SetWindowPos(app.hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, kStay);
         const HWND front = GetForegroundWindow();   // (one of ours: just under it)
         if (front && front != app.hwnd && IsOwnProcessWindow(front)) SetWindowPos(app.hwnd, front, 0, 0, 0, 0, kStay);
-    }
-
-    // For the log only: the windows AstraDepth3D has up, when they change. Whether its 3D
-    // is on can't be asked; a window that comes and goes with it would tell.
-    void LogAstraWindows(AppState& app)
-    {
-        static ULONGLONG s_next = 0;
-        static std::string s_last = "?";
-        static std::map<DWORD, bool> s_isIt;   // (each process asked for its name once)
-        if (!AstraOutput(app) || GetTickCount64() < s_next) return;
-        s_next = GetTickCount64() + 1000;
-        std::string now;
-        for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT))
-        {
-            if (!IsWindowVisible(h)) continue;
-            DWORD pid = 0;
-            GetWindowThreadProcessId(h, &pid);
-            auto it = s_isIt.find(pid);
-            if (it == s_isIt.end()) it = s_isIt.emplace(pid, IsAstraDepthWindow(h)).first;
-            if (!it->second) continue;
-            char cls[64] = {}, one[200];
-            RECT r{};
-            GetClassNameA(h, cls, sizeof(cls));
-            GetWindowRect(h, &r);
-            snprintf(one, sizeof(one), " [%s %ld,%ld %ldx%ld ex 0x%lX%s]", cls, r.left, r.top, r.right - r.left, r.bottom - r.top,
-                     (unsigned long)GetWindowLongPtr(h, GWL_EXSTYLE), IsCloaked(h) ? " cloaked" : "");
-            now += one;
-        }
-        if (now == s_last) return;
-        s_last = now;
-        Log("abxylute 3D One: AstraDepth3D's windows now:%s", now.empty() ? " none" : now.c_str());
     }
 
     // Put the weave back on top if a fullscreen app/game on the SR display
@@ -7259,6 +7237,90 @@ namespace
         ApplyMode(app);
     }
 
+    // The abxylute 3D One: AstraDepth3D's 3D and Stereo Loom's picture go on and off
+    // together, from either side (AstraLink). Looked at 4 times a second.
+    //
+    // Weaving on: once the picture has been up a moment AstraDepth3D is asked for its
+    // 3D. In that order, since it takes a picture as side by side or as flat only when
+    // its 3D goes on or is asked for again -- so it is asked even where it is on already.
+    // Weaving off: its 3D off too. The handheld's 3D switch turned off: the picture is
+    // put away, not to stand over the program in two halves, and is back when it is
+    // turned on. (The media viewer's stays: with only the desktop behind it there would
+    // be nothing full screen for the switch to turn the 3D on for.)
+    //
+    // It also turns its 3D off by itself when a window comes over the picture (Stereo
+    // Loom's panel, another program): asked for again when that is gone. The media
+    // viewer's controls can't be read in 3D: the same, for as long as they show.
+    void UpdateAstra3D(AppState& app)
+    {
+        using AstraLink::Weave;
+        const Weave state = AstraLink::State();
+        const bool on = state == Weave::On;
+        if (!AstraOutput(app))
+        {
+            if (app.astraUsed && on) AstraLink::Switch(false);   // (sent before the link is let go, next time round)
+            else AstraLink::Want(false);
+            app.astraUsed = app.astraWeaving = app.astraWasOn = app.astraAsk = app.astraPaused = false;
+            return;
+        }
+        app.astraUsed = true;
+        AstraLink::Want(true);
+        const ULONGLONG now = GetTickCount64();
+        auto ask = [&] { app.astraAsk = true; app.astraAsks = 0; app.astraAskAt = now + 500; app.astraOffAt = 0; };
+
+        if (app.weavingEnabled != app.astraWeaving)   // (turned on or off here)
+        {
+            app.astraWeaving = app.weavingEnabled;
+            app.astraWasOn = false;
+            app.astraOffAt = 0;
+            if (app.weavingEnabled) { app.astraPaused = false; ask(); }
+            else { app.astraAsk = false; if (on && !app.astraPaused) AstraLink::Switch(false); }
+        }
+        if (state == Weave::Unknown) return;
+        if (!app.weavingEnabled)
+        {
+            if (app.astraPaused && on) { Log("abxylute 3D One: the 3D switch is on again"); SetWeaving(app, true); }
+            return;
+        }
+        if (!IsWindowVisible(app.hwnd) || app.captureWarmup || app.mode == OutputMode::Windowed) return;
+
+        // Only while the picture is what is in front.
+        const bool controls = IsWindowVisible(g_fsCtrl) || IsWindowVisible(g_fsSet) || IsWindowVisible(g_fsVid);
+        const HWND fg = GetForegroundWindow();
+        const bool front = !controls && (WantsClickThrough(app) ? AstraOnTop(app) : !fg || fg == app.hwnd || IsAstraDepthWindow(fg));
+        if (!front)
+        {
+            if (controls && on) AstraLink::Switch(false);
+            ask();
+            return;
+        }
+        if (app.astraAsk)
+        {
+            if (app.astraAsks > 0 && on) { app.astraAsk = false; app.astraWasOn = true; }
+            else if (now < app.astraAskAt) return;
+            else if (app.astraAsks < 3) { ++app.astraAsks; app.astraAskAt = now + 1500; AstraLink::Switch(true); }
+            else
+            {
+                app.astraAsk = false;
+                Log("abxylute 3D One: AstraDepth3D did not turn its 3D on");
+                TrayNotice(app, "The 3D did not come on", "AstraDepth3D needs a program that is full screen, with no taskbar showing. Make the video or game full screen, then turn the 3D on again.", true);
+            }
+            return;
+        }
+        // Gone off with the picture still in front: the 3D switch (or Ctrl+Up). Given a
+        // moment, for whatever has come to the front to be seen there.
+        if (on) { app.astraWasOn = true; app.astraOffAt = 0; }
+        else if (app.astraWasOn && !app.astraOffAt) app.astraOffAt = now;
+        else if (app.astraWasOn && now - app.astraOffAt > 600)
+        {
+            app.astraWasOn = false;
+            if (!WantsClickThrough(app)) return;
+            Log("abxylute 3D One: turned off with the 3D switch");
+            app.astraPaused = true;
+            SetWeaving(app, false);
+        }
+    }
+
     void RenderFrame(AppState& app)
     {
         if (!app.weavingEnabled || !app.renderer.IsValid())
@@ -9240,8 +9302,7 @@ namespace
             static std::atomic<bool> s_busy{ false };
             if (!app || s_busy.exchange(true)) return 0;
             const UINT what = (UINT)wParam;
-            const std::wstring shown = app->source == SourceKind::CaptureWindow ? AstraDepth::ExeOf(app->sourceWindow) : std::wstring();
-            std::thread([hwnd, what, shown]() {
+            std::thread([hwnd, what]() {
                 using AstraDepth::Listing;
                 std::string msg;
                 bool ok = false;
@@ -9249,11 +9310,10 @@ namespace
                 else if (what == 0)
                 {
                     // (What was not there before is kept in the settings: only that is ever taken off again.)
-                    std::vector<std::wstring> exes{ AstraDepth::OwnExe() }, added;
-                    if (!shown.empty() && AstraDepth::ListingOf(shown) == Listing::NotListed) exes.push_back(shown);
-                    for (const std::wstring& e : exes) if (AstraDepth::ListingOf(e) != Listing::SideBySide) added.push_back(e);
-                    ok = AstraDepth::SetListed(exes, true, msg);
-                    for (const std::wstring& e : added) if (AstraDepth::ListingOf(e) == Listing::SideBySide) Settings::WriteAstraAdded(e, true);
+                    const std::wstring own = AstraDepth::OwnExe();
+                    const bool there = AstraDepth::ListingOf(own) == Listing::SideBySide;
+                    ok = AstraDepth::SetListed({ own }, true, msg);
+                    if (ok && !there) Settings::WriteAstraAdded(own, true);
                 }
                 else
                 {
@@ -10195,14 +10255,8 @@ static void LoopBody(AppState& app, bool frame, bool panel)
             }
             else
                 strncpy_s(gs.sourceName, app.foreignDisplay ? "Display" : "Monitor", _TRUNCATE);
-            // (abxylute 3D One: the program being shown, for AstraDepth3D's list.)
             gs.astraOutput = AstraOutput(app);
-            if (gs.astraOutput && app.source == SourceKind::CaptureWindow && app.sourceWindow && IsWindow(app.sourceWindow))
-            {
-                static HWND s_exeOf = nullptr; static std::wstring s_exe;
-                if (s_exeOf != app.sourceWindow) { s_exeOf = app.sourceWindow; s_exe = AstraDepth::ExeOf(app.sourceWindow); }
-                gs.sourceExe = s_exe;
-            }
+            gs.astra3D = gs.astraOutput ? (int)AstraLink::State() : 0;
             const auto tGui0 = std::chrono::steady_clock::now();
             bool guiChanged = false;
             // (Drawn with the lock let go: the panel has its own device and reads
@@ -10717,7 +10771,7 @@ static void LoopBody(AppState& app, bool frame, bool panel)
             {
                 s_lastWeaveZCheckMs = nowMs;
                 UpdateAstraOrder(app);
-                LogAstraWindows(app);
+                UpdateAstra3D(app);
                 KeepWeaveAboveFullscreenApps(app);
             }
         }
