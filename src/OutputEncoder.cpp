@@ -20,7 +20,7 @@ cbuffer C : register(b0)
     float4 ml0;  float4 ml1;  float4 ml2;
     float4 mr0;  float4 mr1;  float4 mr2;
     float4 misc;            // x mode, y / z the render target's origin on the display, w per mode
-    float4 fit;             // side by side: x / y how much of the eye's half, over the picture's own size, there is
+    float4 fit;             // side by side: where in the eye's half the picture is -- zw its corner, xy one over its size (1 1 0 0: all of it)
 };
 Texture2D    t : register(t0);
 SamplerState s : register(s0);
@@ -59,7 +59,7 @@ float4 PSMain(V i) : SV_Target
     }
     if (mode == 1)
     {
-        const float2 e = (float2(frac(i.uv.x * 2), i.uv.y) - 0.5) * fit.xy + 0.5;
+        const float2 e = (float2(frac(i.uv.x * 2), i.uv.y) - fit.zw) * fit.xy;
         if (any(e < 0) || any(e > 1)) return float4(0, 0, 0, 1);   // (round a picture of another shape)
         return float4(Eye(i.uv.x >= 0.5, e).rgb, 1);
     }
@@ -254,20 +254,11 @@ void OutputEncoder::Draw(int originX, int originY)
     if (m_dirty) { Fill(); m_dirty = false; }
     m_cbData[32] = (float)(m_black ? 9 : m_mode);
     m_cbData[33] = (float)originX; m_cbData[34] = (float)originY;
-    m_cbData[36] = m_cbData[37] = 1.0f;
-    if (m_output == DisplayOutput::AstraDepth && m_shapeW > 0 && m_shapeH > 0)
-    {
-        // (Each eye's half is stretched to the whole screen by the weave: so it is the
-        // whole screen's shape that the picture's is put against. A pixel or two: none.)
-        D3D11_VIEWPORT vp{}; UINT n = 1;
-        m_ctx->RSGetViewports(&n, &vp);
-        if (n && vp.Width > 0 && vp.Height > 0)
-        {
-            const float k = (vp.Width * (float)m_shapeH) / (vp.Height * (float)m_shapeW);
-            if (k > 1.01f)      m_cbData[36] = k;
-            else if (k < 0.99f) m_cbData[37] = 1.0f / k;
-        }
-    }
+    // (The part of the screen the picture is for: the same part of each eye's half, which
+    // the weave stretches to the whole screen again.)
+    const bool part = m_output == DisplayOutput::AstraDepth && m_place[2] > 0.0f && m_place[3] > 0.0f;
+    m_cbData[36] = part ? 1.0f / m_place[2] : 1.0f; m_cbData[37] = part ? 1.0f / m_place[3] : 1.0f;
+    m_cbData[38] = part ? m_place[0] : 0.0f;        m_cbData[39] = part ? m_place[1] : 0.0f;
     // (One eye a frame, for shutter glasses: the other eye each time it is drawn.)
     if (m_mode == 7) { m_cbData[35] = m_field ? 1.0f : 0.0f; m_field = !m_field; }
     m_ctx->UpdateSubresource(m_cb, 0, nullptr, m_cbData, 0, 0);

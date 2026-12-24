@@ -114,8 +114,9 @@ the stereo format, Gaussian Splats) works the same whichever is chosen.
   bottom, anaglyph, interleaved, full side by side, Gaussian Splats and the rest),
   fills the screen with it and has AstraDepth3D turn its 3D on.
   1. In Display Output choose **abxylute 3D One**.
-  2. Open the video or game, full screen, and turn Stereo Loom on (Ctrl+Alt+W), or
-     open the file in Stereo Loom itself. The 3D comes on with it.
+  2. Open the video or game and turn Stereo Loom on (Ctrl+Alt+W), or open the file in
+     Stereo Loom itself. The 3D comes on with it. Full screen is best: a program that
+     is not stays where it is, with black round it.
 
   The handheld's **3D switch** (or Ctrl+Up) turns both off and on again. The 3D goes
   off while Stereo Loom's panel or another window is in front, and comes back

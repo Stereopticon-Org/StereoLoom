@@ -33,10 +33,9 @@ namespace srw
         // blackNear, black is near in it (the display wants white near).
         struct ZLayout { enum { SideBySide, TopBottom, Rows, Alternate, ColourDepth }; };
         void SetZondisionLayout(int layout, bool depthLeft = false, bool blackNear = false);
-        // The abxylute 3D One: the shape the picture is to be seen in (a window's width
-        // and height), shown whole with black round it where the screen's is another;
-        // 0, 0: over all of the screen.
-        void SetPictureShape(int width, int height) { m_shapeW = width; m_shapeH = height; }
+        // The abxylute 3D One: the part of the screen the picture is for (a window's place on
+        // it), its corner and size as shares of the screen's; black round it. 0 0 1 1: all.
+        void SetPicturePlace(float x, float y, float w, float h) { m_place[0] = x; m_place[1] = y; m_place[2] = w; m_place[3] = h; }
         // Black instead of the picture (while a display switches mode).
         void SetBlack(bool on) { m_black = on; }
         int EyeWidth() const { return m_eyeW; }
@@ -66,7 +65,7 @@ namespace srw
         bool                      m_depthLeft = false, m_blackNear = false;
         bool                      m_black = false, m_field = false;
         int                       m_mode = 0;
-        int                       m_shapeW = 0, m_shapeH = 0;
+        float                     m_place[4] = { 0, 0, 1, 1 };
         float                     m_cbData[40] = {};
     };
 }

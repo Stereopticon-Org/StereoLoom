@@ -2571,7 +2571,7 @@ bool Gui::Render(GuiState& state)
                     else if (!s_aRuns)
                         ImGui::TextDisabled("AstraDepth3D is not running: the picture stays side by side until it is.");
                     else if (state.astra3D != 0)
-                        ImGui::TextDisabled("Ready. Make the video or game full screen, then turn Stereo Loom on: the 3D comes on with it. The "
+                        ImGui::TextDisabled("Ready. Open the 3D video or game (full screen is best), then turn Stereo Loom on: the 3D comes on with it. The "
                                             "handheld's 3D switch turns both off and on again.");
                     else
                         ImGui::TextDisabled("Make the video or game full screen and turn Stereo Loom on, then turn the 3D on with the "

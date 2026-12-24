@@ -1041,6 +1041,7 @@ namespace
         bool       astraAsk = false;        // its 3D is wanted, once the picture has been up a moment
         int        astraAsks = 0;           // ... asked for so many times
         ULONGLONG  astraAskAt = 0, astraOffAt = 0;
+        bool       astraAuto = false;       // the program shown was the one in front (UseFrontProgram), not one picked
         bool       astraPaused = false;     // put away by the handheld's 3D switch: comes back with it
         ULONGLONG  displayChangedAtMs = 0;
         ULONGLONG  srReconnectAtMs = 0;     // (the last session restart for the SR display coming back)  // (WM_DISPLAYCHANGE: when; HandleDisplayChange once it settles)
@@ -2185,6 +2186,18 @@ namespace
     //   - AstraDepth3D's own picture stays above it (RaiseForAstra).
     bool AstraOutput(const AppState& app) { return app.weaver.Output() == DisplayOutput::AstraDepth; }
     void RaiseForAstra(AppState& app);   // fwd decl (below)
+    // A window's picture stays where the window is, so that nothing jumps when the 3D goes
+    // on and the mouse is where it looks to be.
+    void PlaceForAstra(AppState& app, const RECT& r)
+    {
+        const RECT& d = app.srDisplayRect;
+        const float w = (float)(std::max)(1L, d.right - d.left), h = (float)(std::max)(1L, d.bottom - d.top);
+        // (All of the screen but for a pixel or two: all of it.)
+        if (abs(r.left - d.left) <= 2 && abs(r.top - d.top) <= 2 && abs(r.right - d.right) <= 2 && abs(r.bottom - d.bottom) <= 2)
+            app.weaver.SetPicturePlace(0, 0, 1, 1);
+        else
+            app.weaver.SetPicturePlace((r.left - d.left) / w, (r.top - d.top) / h, (r.right - r.left) / w, (r.bottom - r.top) / h);
+    }
 
     void ApplyMode(AppState& app)
     {
@@ -2237,7 +2250,7 @@ namespace
         const int dh = d.bottom - d.top;
         const HWND hwnd = app.hwnd;
         const bool ct = WantsClickThrough(app);
-        app.weaver.SetPictureShape(0, 0);   // (the whole screen's, until UpdateOverlayTracking says)
+        app.weaver.SetPicturePlace(0, 0, 1, 1);   // (the whole screen, until UpdateOverlayTracking says)
 
         // If an LFP is loaded, the renderer's RT aspect depends on mode:
         // Fullscreen wants SR-display aspect (so the renderer pillarboxes
@@ -3547,6 +3560,87 @@ namespace
         if (front && front != app.hwnd && IsOwnProcessWindow(front)) SetWindowPos(app.hwnd, front, 0, 0, 0, 0, kStay);
     }
 
+    // Whether `a` is above `b`, both being there.
+    bool IsAbove(HWND a, HWND b)
+    {
+        for (HWND h = GetWindow(b, GW_HWNDPREV); h; h = GetWindow(h, GW_HWNDPREV)) if (h == a) return true;
+        return false;
+    }
+
+    // What AstraDepth3D has to find before it turns its 3D on: a window over all of the
+    // screen, and no taskbar in sight -- which it finds out by what is at the taskbar's
+    // middle for the mouse. With a full-screen program both are so by themselves. With any
+    // other, there are two plain windows of ours for it:
+    //   - the cover, between our picture and the taskbar, as the picture lets the mouse
+    //     through (and what can't be seen is not to be clicked by accident);
+    //   - the stand, while the picture is put away by the handheld's 3D switch and its
+    //     program is in front: over the whole screen, but not to be seen or felt, so that
+    //     the switch can turn the 3D on again. (The cover is then a few pixels of the
+    //     taskbar's middle, as good as invisible.)
+    // The taskbar must not rise above the picture either: that turns the 3D off. True:
+    // something was put right, so AstraDepth3D is to look again. (On the windows' thread,
+    // 4 times a second.)
+    bool UpdateAstraTaskbar(AppState& app)
+    {
+        static HWND s_cover = nullptr, s_stand = nullptr;
+        constexpr DWORD kPlain = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        auto make = [](DWORD ex, const char* title) {
+            static const char* const kClass = "SRLoomAstraPlain";
+            WNDCLASSA wc{};
+            wc.lpfnWndProc = DefWindowProcA; wc.hInstance = GetModuleHandleA(nullptr); wc.lpszClassName = kClass;
+            wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH); wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+            RegisterClassA(&wc);   // (the second time: there already)
+            const HWND h = CreateWindowExA(ex, kClass, title, WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, wc.hInstance, nullptr);
+            if (!h) Log("abxylute 3D One: no window for AstraDepth3D (error %lu)", GetLastError());
+            return h;
+        };
+        const HWND src = app.mode == OutputMode::WindowOverlay ? app.sourceWindow : GetForegroundWindow();
+        const bool astra = AstraOutput(app);
+        const bool picture = astra && app.weavingEnabled && app.astraTop && WantsClickThrough(app) && IsWindowVisible(app.hwnd) &&
+                             (app.mode == OutputMode::WindowOverlay || app.mode == OutputMode::Fullscreen);
+        const bool stand = astra && !app.weavingEnabled && app.astraPaused && app.mode == OutputMode::WindowOverlay && src && IsWindow(src) &&
+                           IsWindowVisible(src) && !IsIconic(src) && AstraOnTop(app) && !IsWindowFullscreen(src);
+        const HWND bar = picture || stand ? SrTaskbar(SrMonitor(app)) : nullptr;
+        bool put = false;
+        if (stand)
+        {
+            // (Its title as the picture's: AstraDepth3D passes over see-through windows without one.)
+            if (!s_stand && (s_stand = make(kPlain | WS_EX_TRANSPARENT, "Stereo Loom")) != nullptr) SetLayeredWindowAttributes(s_stand, 0, 0, LWA_ALPHA);
+            const RECT& d = app.srDisplayRect;
+            if (s_stand && (!IsWindowVisible(s_stand) || (bar && IsAbove(bar, s_stand))))
+                SetWindowPos(s_stand, HWND_TOPMOST, d.left, d.top, d.right - d.left, d.bottom - d.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+        // (Kept until the 3D has gone over to the picture: it would go off with the stand.)
+        else if (s_stand && IsWindowVisible(s_stand) && !(app.weavingEnabled && app.astraAsk)) ShowWindow(s_stand, SW_HIDE);
+
+        const HWND top = picture ? app.hwnd : stand ? s_stand : nullptr;
+        RECT b{};
+        bool cover = top && bar && GetWindowRect(bar, &b) && b.right > b.left && b.bottom > b.top;
+        if (cover && picture && IsAbove(bar, top)) { RaiseForAstra(app); put = true; }
+        if (cover)
+        {
+            // (Not over a full-screen program, which has the taskbar behind it already:
+            // that part of it is to be clicked.)
+            const POINT mid{ (b.left + b.right) / 2, (b.top + b.bottom) / 2 };
+            const RECT r = src && IsWindow(src) ? VisibleWindowRect(src) : RECT{};
+            cover = !(PtInRect(&r, mid) && IsAbove(src, bar));
+            if (cover && !s_cover) s_cover = make(kPlain, "");
+            if (cover && s_cover)
+            {
+                if (!picture) b = { mid.x - 2, mid.y - 2, mid.x + 2, mid.y + 2 };
+                RECT c{};
+                if (!IsWindowVisible(s_cover) || !GetWindowRect(s_cover, &c) || !EqualRect(&c, &b) || IsAbove(bar, s_cover) || IsAbove(s_cover, top))
+                {
+                    SetLayeredWindowAttributes(s_cover, 0, picture ? 255 : 1, LWA_ALPHA);
+                    SetWindowPos(s_cover, top, b.left, b.top, b.right - b.left, b.bottom - b.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    put = true;
+                }
+            }
+        }
+        if (!cover && s_cover && IsWindowVisible(s_cover)) ShowWindow(s_cover, SW_HIDE);
+        return put;
+    }
+
     // Put the weave back on top if a fullscreen app/game on the SR display
     // has pushed itself above it. Only fullscreen-sized, non-shell windows
     // count, so Start, flyouts, tray menus, tooltips and Stereo Loom's own panel
@@ -3858,11 +3952,11 @@ namespace
         }
 
         RECT r = VisibleWindowRect(src), cur{};
-        // (abxylute 3D One: over the whole screen, the window's picture in its own shape.)
+        // (abxylute 3D One: over the whole screen, the window's picture where the window is.)
         const bool whole = AstraOutput(app);
         if (whole)
         {
-            app.weaver.SetPictureShape(r.right - r.left, r.bottom - r.top);
+            PlaceForAstra(app, r);
             r = app.srDisplayRect;
         }
         GetWindowRect(app.hwnd, &cur);
@@ -4192,6 +4286,9 @@ namespace
                 UsePassthrough(app);
                 if (astra && app.source == SourceKind::CaptureMonitor) { SetWeaving(app, false); return; }
             }
+            // (... the one in front now, not the one there was the last time.)
+            else if (astra && app.source == SourceKind::CaptureWindow && app.astraAuto && app.format != StereoFormat::Katanga)
+                UsePassthrough(app);
             // Bind the Katanga receiver if we're (re-)enabling weaving with
             // format == Katanga. Idempotent if already begun.
             if (app.format == StereoFormat::Katanga && !app.katanga.IsActive())
@@ -4374,6 +4471,7 @@ namespace
     // Capture a window and present it as an in-place 3D overlay tracking that window.
     void UseWindow(AppState& app, HWND target)
     {
+        app.astraAuto = false;
         // Automatic Detection, and the window is on the SR display: Auto
         // Stereo limited to it -- its 3D pictures woven, the rest 2D -- rather
         // than weaving the whole window in one layout.
@@ -4549,6 +4647,7 @@ namespace
         app.captureRebind = true;
         app.mode = OutputMode::WindowOverlay;
         app.astraTop = true;
+        app.astraAuto = true;
         Log("abxylute 3D One: showing '%s' (%s)", WindowTitle(w).c_str(), ForegroundExeBaseName(w).c_str());
         SetForegroundWindow(w);   // (from the panel: back to the program, as UseWindow does)
     }
@@ -5884,8 +5983,8 @@ namespace
     {
         RECT target = app.srDisplayRect;
         HWND pub = app.katangaPublisherWnd;
-        const bool whole = AstraOutput(app);   // (abxylute 3D One: always the whole screen, a window's picture in its shape)
-        if (whole) app.weaver.SetPictureShape(0, 0);
+        const bool whole = AstraOutput(app);   // (abxylute 3D One: always the whole screen, a window's picture where the window is)
+        if (whole) app.weaver.SetPicturePlace(0, 0, 1, 1);
         if (pub && IsWindow(pub) && !IsIconic(pub) &&
             MonitorFromWindow(pub, MONITOR_DEFAULTTONULL) == SrMonitor(app) &&
             !IsWindowFullscreen(pub))
@@ -5897,7 +5996,7 @@ namespace
                 cr.right > 0 && cr.bottom > 0)
             {
                 const RECT client{ tl.x, tl.y, tl.x + cr.right, tl.y + cr.bottom };
-                if (whole) app.weaver.SetPictureShape(cr.right, cr.bottom);
+                if (whole) PlaceForAstra(app, client);
                 else if (IntersectRect(&clipped, &client, &app.srDisplayRect))
                     target = clipped;
             }
@@ -7251,7 +7350,7 @@ namespace
     // It also turns its 3D off by itself when a window comes over the picture (Stereo
     // Loom's panel, another program): asked for again when that is gone. The media
     // viewer's controls can't be read in 3D: the same, for as long as they show.
-    void UpdateAstra3D(AppState& app)
+    void UpdateAstra3D(AppState& app, bool lookAgain)
     {
         using AstraLink::Weave;
         const Weave state = AstraLink::State();
@@ -7281,7 +7380,15 @@ namespace
         if (state == Weave::Unknown) return;
         if (!app.weavingEnabled)
         {
-            if (app.astraPaused && on) { Log("abxylute 3D One: the 3D switch is on again"); SetWeaving(app, true); }
+            // (Back only for the program it was put away over: with another in front, the 3D
+            // turned on is AstraDepth3D's own business.)
+            if (app.astraPaused && app.mode == OutputMode::WindowOverlay && !IsWindow(app.sourceWindow)) app.astraPaused = false;
+            if (app.astraPaused && on)
+            {
+                const bool same = AstraOnTop(app);
+                Log("abxylute 3D One: the 3D switch is on again%s", same ? "" : ", for another program");
+                if (same) { ask(); SetWeaving(app, true); } else app.astraPaused = false;   // (ask: the stand is kept until then)
+            }
             return;
         }
         if (!IsWindowVisible(app.hwnd) || app.captureWarmup || app.mode == OutputMode::Windowed) return;
@@ -7296,6 +7403,8 @@ namespace
             ask();
             return;
         }
+        // (The taskbar has just been put away behind the picture: see UpdateAstraTaskbar.)
+        if (lookAgain && !app.astraAsk) ask();
         if (app.astraAsk)
         {
             if (app.astraAsks > 0 && on) { app.astraAsk = false; app.astraWasOn = true; }
@@ -7305,7 +7414,7 @@ namespace
             {
                 app.astraAsk = false;
                 Log("abxylute 3D One: AstraDepth3D did not turn its 3D on");
-                TrayNotice(app, "The 3D did not come on", "AstraDepth3D needs a program that is full screen, with no taskbar showing. Make the video or game full screen, then turn the 3D on again.", true);
+                TrayNotice(app, "The 3D did not come on", "AstraDepth3D would not turn it on. Try the handheld's 3D switch, or make the video or game full screen first.", true);
             }
             return;
         }
@@ -10785,7 +10894,7 @@ static void LoopBody(AppState& app, bool frame, bool panel)
             {
                 s_lastWeaveZCheckMs = nowMs;
                 UpdateAstraOrder(app);
-                UpdateAstra3D(app);
+                UpdateAstra3D(app, UpdateAstraTaskbar(app));
                 KeepWeaveAboveFullscreenApps(app);
             }
         }

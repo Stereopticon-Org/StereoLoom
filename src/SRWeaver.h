@@ -159,8 +159,8 @@ namespace srw
         // Zondision's picture + depth mode: where the source's depth map is and whether
         // black is near in it (the RGB + Depth input's settings).
         void SetDepthLayout(bool depthLeft, bool blackNear) { m_depthLeft = depthLeft; m_blackNear = blackNear; }
-        // The abxylute 3D One: the shape the picture is seen in (OutputEncoder; 0, 0 the screen's).
-        void SetPictureShape(int width, int height) { m_encoder.SetPictureShape(width, height); }
+        // The abxylute 3D One: the part of the screen the picture is for (OutputEncoder).
+        void SetPicturePlace(float x, float y, float w, float h) { m_encoder.SetPicturePlace(x, y, w, h); }
         // The SR device came back (plugged in again, its service restarted): the
         // session wants starting again. Once per event.
         bool TakeReconnect();
