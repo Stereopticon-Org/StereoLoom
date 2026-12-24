@@ -388,8 +388,8 @@ namespace srw::Settings
         WriteDword(kSettingsKey, L"WeaverChoice", (DWORD)(choice >= 0 && choice <= 6 ? choice : 0));
     }
 
-    int  ReadDisplayOutput() { const DWORD v = ReadDword(kSettingsKey, L"DisplayOutput", 0); return v < 13 ? (int)v : 0; }
-    void WriteDisplayOutput(int output) { WriteDword(kSettingsKey, L"DisplayOutput", (DWORD)(output >= 0 && output < 13 ? output : 0)); }
+    int  ReadDisplayOutput() { const DWORD v = ReadDword(kSettingsKey, L"DisplayOutput", 0); return v < 14 ? (int)v : 0; }
+    void WriteDisplayOutput(int output) { WriteDword(kSettingsKey, L"DisplayOutput", (DWORD)(output >= 0 && output < 14 ? output : 0)); }
     std::wstring ReadOutputDisplay() { return ReadText(kSettingsKey, L"OutputDisplay"); }
     void WriteOutputDisplay(const std::wstring& device) { WriteText(kSettingsKey, L"OutputDisplay", device); }
     int  ReadOutputAnaColours() { const DWORD v = ReadDword(kSettingsKey, L"OutputAnaColours", 0); return v < 3 ? (int)v : 0; }
@@ -404,6 +404,9 @@ namespace srw::Settings
     void WriteZondisionDepth(int v) { WriteDword(kSettingsKey, L"ZondisionDepth", (DWORD)(v < 0 ? 0 : v > 62 ? 62 : v)); }
     bool ReadZondisionBlackout() { return ReadDword(kSettingsKey, L"ZondisionBlackout", 1) != 0; }
     void WriteZondisionBlackout(bool on) { WriteDword(kSettingsKey, L"ZondisionBlackout", on ? 1 : 0); }
+    // (One value for each program: its whole path is the value's name.)
+    bool ReadAstraAdded(const std::wstring& exe) { return ReadDword(kSettingsKey, (L"AstraAdded " + exe).c_str(), 0) != 0; }
+    void WriteAstraAdded(const std::wstring& exe, bool on) { WriteDword(kSettingsKey, (L"AstraAdded " + exe).c_str(), on ? 1u : 0u); }
     bool ReadGetBetas() { return ReadDword(kSettingsKey, L"GetBetas", 0) != 0; }
     void WriteGetBetas(bool on) { WriteDword(kSettingsKey, L"GetBetas", on ? 1 : 0); }
     bool ReadOutputSwapEyes(){ return ReadDword(kSettingsKey, L"OutputSwapEyes", 0) != 0; }

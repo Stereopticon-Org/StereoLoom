@@ -144,7 +144,8 @@ namespace srw
         static bool RuntimePresent();
         // What the next session draws: the SR weave, or (any other) Stereo Loom's
         // own encoding of the two eyes on `device` (a Windows display name; empty:
-        // automatic -- a Zondision display for Zondision, else the primary). Takes
+        // automatic -- a Zondision display for Zondision, the built-in screen for the
+        // abxylute 3D One, else the primary). Takes
         // effect at the next StartSR; GetSRDisplayRect follows it at once.
         void SetOutput(DisplayOutput output, const std::wstring& device);
         DisplayOutput Output() const { return m_output; }
@@ -158,6 +159,8 @@ namespace srw
         // Zondision's picture + depth mode: where the source's depth map is and whether
         // black is near in it (the RGB + Depth input's settings).
         void SetDepthLayout(bool depthLeft, bool blackNear) { m_depthLeft = depthLeft; m_blackNear = blackNear; }
+        // The abxylute 3D One: the shape the picture is seen in (OutputEncoder; 0, 0 the screen's).
+        void SetPictureShape(int width, int height) { m_encoder.SetPictureShape(width, height); }
         // The SR device came back (plugged in again, its service restarted): the
         // session wants starting again. Once per event.
         bool TakeReconnect();

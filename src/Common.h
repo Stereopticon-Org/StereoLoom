@@ -53,8 +53,10 @@ namespace srw
     // What the two eyes become on the display (Settings DisplayOutput). SR: the Leia
     // SR weave (Samsung Odyssey 3D, Acer SpatialLabs and the rest). Zondision: side by
     // side on a Zondision display (the Zimo M1), which weaves it itself once its SDK
-    // has switched it to 3D. The others are drawn by Stereo Loom (OutputEncoder) on any
-    // display, for glasses or a 3D TV. (Stored as numbers: keep the order.)
+    // has switched it to 3D. AstraDepth: side by side over the abxylute 3D One's whole
+    // screen, which its own AstraDepth3D weaves (AstraDepth.h). The others are drawn by
+    // Stereo Loom (OutputEncoder) on any display, for glasses or a 3D TV. (Stored as
+    // numbers: keep the order.)
     enum class DisplayOutput
     {
         SR = 0,
@@ -70,6 +72,7 @@ namespace srw
         FullSideBySide,     // left | right, each eye at full resolution: a double-wide display mode (3840 x 1080 ...)
         FullTopAndBottom,   // left over right, each eye at full resolution: a double-tall display mode
         Katanga,            // handed to Katanga (bo3b's stereo viewer, for VR headsets) over its shared texture
+        AstraDepth,         // the abxylute 3D One handheld: half side by side, woven by its AstraDepth3D
         Count
     };
     inline const char* DisplayOutputName(DisplayOutput o)
@@ -77,7 +80,7 @@ namespace srw
         static const char* const names[] = {
             "Leia SR", "Zondision", "Anaglyph", "Side-by-Side (Half)", "Top-and-Bottom (Half)",
             "Row Interleaved", "Column Interleaved", "Checkerboard", "HDMI Frame Packing", "3D Vision",
-            "Side-by-Side (Full)", "Top-and-Bottom (Full)", "Katanga" };
+            "Side-by-Side (Full)", "Top-and-Bottom (Full)", "Katanga", "abxylute 3D One" };
         const int i = (int)o;
         return i >= 0 && i < (int)DisplayOutput::Count ? names[i] : "?";
     }

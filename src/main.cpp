@@ -7,6 +7,7 @@
 #include "Present12.h"
 #include "SRWeaver.h"
 #include "Zondision.h"
+#include "AstraDepth.h"
 #include "TrayIcon.h"
 #include "UpdateChecker.h"
 #include "Capture.h"
@@ -259,6 +260,7 @@ namespace
     { return UiCall([&] { return ::CreateWindowExW(ex, cls, name, style, x, y, w, hgt, parent, menu, inst, param); }); }
     inline UINT_PTR Ui_SetTimer(HWND h, UINT_PTR id, UINT ms, TIMERPROC proc) { return UiCall([&] { return ::SetTimer(h, id, ms, proc); }); }
     inline BOOL Ui_KillTimer(HWND h, UINT_PTR id) { return UiCall([&] { return ::KillTimer(h, id); }); }
+    inline BOOL Ui_SetWindowDisplayAffinity(HWND h, DWORD a) { return UiCall([&] { return ::SetWindowDisplayAffinity(h, a); }); }
     inline BOOL Ui_SetForegroundWindow(HWND h) { return UiCall([&] { return ::SetForegroundWindow(h); }); }
     // (Mouse capture belongs to a thread: the windows' one.)
     inline HWND Ui_GetCapture() { return UiCall([] { return ::GetCapture(); }); }
@@ -275,6 +277,7 @@ namespace
 #define SetTimer            Ui_SetTimer
 #define KillTimer           Ui_KillTimer
 #define SetForegroundWindow Ui_SetForegroundWindow
+#define SetWindowDisplayAffinity Ui_SetWindowDisplayAffinity
 #define GetCapture          Ui_GetCapture
 #define SetCapture          Ui_SetCapture
 #define ReleaseCapture      Ui_ReleaseCapture
@@ -1026,8 +1029,10 @@ namespace
         std::wstring outputDeviceSeen;
         // No SR Platform on this PC (or its service never answered): with Leia SR
         // chosen, this output is used instead -- a Zondision display's where there
-        // is one, else anaglyph (WinMain). SR: none needed.
+        // is one, the abxylute 3D One's on that, else anaglyph (WinMain). SR: none needed.
         DisplayOutput srStandIn = DisplayOutput::SR;
+        bool       hideFromCapture = true;  // (the weave window kept out of screen captures: ApplyCaptureVisibility; off with -noexclude)
+        bool       astraTop = true;         // (abxylute 3D One: the picture is over everything -- AstraOnTop)
         ULONGLONG  displayChangedAtMs = 0;
         ULONGLONG  srReconnectAtMs = 0;     // (the last session restart for the SR display coming back)  // (WM_DISPLAYCHANGE: when; HandleDisplayChange once it settles)
         double     paceHz = 0.0;            // (the refresh rate the renderer paces for: the SR display's current one)
@@ -2159,9 +2164,27 @@ namespace
         ApplyMode(app);
     }
 
+    // The output is the abxylute 3D One's (DisplayOutput::AstraDepth): side by side
+    // over its whole screen, for AstraDepth3D to weave. What that changes, all from
+    // AstraDepth3D weaving only what it sees filling the screen:
+    //   - screen captures see the weave window (ApplyCaptureVisibility);
+    //   - so the screen itself can't be the source, it would show its own picture
+    //     again: the program in front's window is, instead (UsePassthrough), and there
+    //     is no Looking Glass and no Auto Stereo;
+    //   - a window's picture covers the screen, not just the window, and nothing is
+    //     cut out of it (UpdateOverlayTracking, UpdateTaskbarCutout);
+    //   - AstraDepth3D's own picture stays above it (RaiseForAstra).
+    bool AstraOutput(const AppState& app) { return app.weaver.Output() == DisplayOutput::AstraDepth; }
+    void RaiseForAstra(AppState& app);   // fwd decl (below)
+
     void ApplyMode(AppState& app)
     {
         app.overlayRgnValid = false;   // (restyling may reset the window's shape)
+        if (AstraOutput(app) && app.format != StereoFormat::Katanga)
+        {
+            if (app.source == SourceKind::CaptureWindow)    app.mode = OutputMode::WindowOverlay;
+            else if (app.mode == OutputMode::LookingGlass)  app.mode = OutputMode::Fullscreen;
+        }
         // Mid source-switch: keep the old window until the new capture's
         // first frame arrives (see captureWarmup). RenderFrame applies it.
         if (app.captureWarmup)
@@ -2205,6 +2228,7 @@ namespace
         const int dh = d.bottom - d.top;
         const HWND hwnd = app.hwnd;
         const bool ct = WantsClickThrough(app);
+        app.weaver.SetPictureShape(0, 0);   // (the whole screen's, until UpdateOverlayTracking says)
 
         // If an LFP is loaded, the renderer's RT aspect depends on mode:
         // Fullscreen wants SR-display aspect (so the renderer pillarboxes
@@ -2243,6 +2267,11 @@ namespace
             rect    = { d.left, d.top, d.left + 1280, d.top + 720 };
             if (app.sourceWindow && IsWindow(app.sourceWindow))
                 rect = VisibleWindowRect(app.sourceWindow);
+            if (AstraOutput(app))   // (the whole screen, over the taskbar too while it is in front)
+            {
+                rect = d;
+                if (app.astraTop) zorder = HWND_TOPMOST;
+            }
             break;
 
         case OutputMode::LookingGlass:
@@ -2345,6 +2374,7 @@ namespace
             flags |= SWP_NOACTIVATE;
         SetWindowPos(hwnd, zorder, rect.left, rect.top,
                      rect.right - rect.left, rect.bottom - rect.top, flags);
+        if (zorder == HWND_TOPMOST && AstraOutput(app)) RaiseForAstra(app);
 
         // Match the swap-chain model to the window: flip (low-latency) when not
         // click-through, bit-blt when layered (flip can't render on layered windows).
@@ -3104,7 +3134,9 @@ namespace
             app.weaveCuts.clear();
             app.weaveCutRad.clear();
         };
-        if (!IsTopmostWeaveMode(app)) { clearCut(); g_winWatch.SetActive(false); return; }
+        // (abxylute 3D One: the picture has to be whole; Stereo Loom's panel comes over
+        // it by the window order instead -- UpdateAstraOrder.)
+        if (!IsTopmostWeaveMode(app) || AstraOutput(app)) { clearCut(); g_winWatch.SetActive(false); return; }
         // The window list comes from the background watcher (fresh within
         // ~2 ms); nothing below walks the windows itself.
         g_winWatch.SetContext(app.gui.Hwnd(), SrMonitor(app));
@@ -3434,6 +3466,78 @@ namespace
         commit();
     }
 
+    // --- The abxylute 3D One: the window order --------------------------
+    // From the bottom: the program being shown, Stereo Loom's side by side picture,
+    // AstraDepth3D's weave of it.
+
+    bool IsAstraDepthWindow(HWND h) { return _stricmp(ForegroundExeBaseName(h).c_str(), "AstraDepth3D.exe") == 0; }
+
+    // AstraDepth3D's own picture, where it has one up: a window of its over all of the
+    // display, among the topmost ones. nullptr: none.
+    HWND AstraWindow(const AppState& app)
+    {
+        const HMONITOR mon = SrMonitor(app);
+        for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT))
+        {
+            if (!(GetWindowLongPtr(h, GWL_EXSTYLE) & WS_EX_TOPMOST)) break;   // (the topmost ones come first)
+            if (!IsWindowVisible(h) || IsOwnProcessWindow(h)) continue;
+            if (MonitorFromWindow(h, MONITOR_DEFAULTTONULL) != mon || !IsWindowFullscreen(h)) continue;
+            if (IsAstraDepthWindow(h)) return h;
+        }
+        return nullptr;
+    }
+
+    // Our picture to the top, but under AstraDepth3D's: that one is the 3D.
+    void RaiseForAstra(AppState& app)
+    {
+        constexpr UINT kStay = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        const HWND astra = AstraWindow(app);
+        if (!astra || !(GetWindowLongPtr(app.hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST))
+            SetWindowPos(app.hwnd, HWND_TOPMOST, 0, 0, 0, 0, kStay);
+        if (astra) SetWindowPos(app.hwnd, astra, 0, 0, 0, 0, kStay);
+        static HWND s_said = nullptr;
+        if (astra != s_said)
+        {
+            s_said = astra;
+            Log("abxylute 3D One: AstraDepth3D's own window over the screen: %s", astra ? "yes, kept above Stereo Loom's" : "none seen");
+        }
+    }
+
+    // Whether our picture belongs on top: while the program it shows is in front --
+    // not once Stereo Loom's panel, or another program, is brought forward. (Another
+    // display's picture, and Katanga's: under the panel only.)
+    bool AstraOnTop(AppState& app)
+    {
+        static HWND s_fg = nullptr;
+        static bool s_astra = false;   // (asked once for each window in front)
+        const HWND fg = GetForegroundWindow();
+        if (!fg || fg == app.hwnd) return app.astraTop;
+        if (fg != s_fg) { s_fg = fg; s_astra = IsAstraDepthWindow(fg); }
+        if (s_astra) return app.astraTop;   // (its hotkeys and menus: as it was)
+        if (IsOwnProcessWindow(fg)) return app.astraTop = false;
+        if (app.mode != OutputMode::WindowOverlay) return app.astraTop = true;
+        DWORD pidFg = 0, pidSrc = 1;
+        GetWindowThreadProcessId(fg, &pidFg);
+        GetWindowThreadProcessId(app.sourceWindow, &pidSrc);
+        return app.astraTop = pidFg == pidSrc;
+    }
+
+    // The same for the pictures that follow no window (UpdateOverlayTracking does it for
+    // those that do): polled from the main loop.
+    void UpdateAstraOrder(AppState& app)
+    {
+        if (!AstraOutput(app) || !app.weavingEnabled || app.mode != OutputMode::Fullscreen ||
+            !WantsClickThrough(app) || !IsWindowVisible(app.hwnd)) return;
+        const bool is = (GetWindowLongPtr(app.hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        const bool want = AstraOnTop(app);
+        if (want == is) return;
+        if (want) { RaiseForAstra(app); return; }
+        constexpr UINT kStay = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        SetWindowPos(app.hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, kStay);
+        const HWND front = GetForegroundWindow();   // (one of ours: just under it)
+        if (front && front != app.hwnd && IsOwnProcessWindow(front)) SetWindowPos(app.hwnd, front, 0, 0, 0, 0, kStay);
+    }
+
     // Put the weave back on top if a fullscreen app/game on the SR display
     // has pushed itself above it. Only fullscreen-sized, non-shell windows
     // count, so Start, flyouts, tray menus, tooltips and Stereo Loom's own panel
@@ -3441,6 +3545,8 @@ namespace
     void KeepWeaveAboveFullscreenApps(AppState& app)
     {
         if (!IsTopmostWeaveMode(app)) return;
+        const bool astra = AstraOutput(app);
+        if (astra && !app.astraTop) return;   // (under the panel on purpose)
         const HMONITOR mon = SrMonitor(app);
         // A game that holds the display to itself (exclusive fullscreen: Direct3D's,
         // or a Vulkan / OpenGL game the driver presents natively) is shown instead of
@@ -3480,6 +3586,7 @@ namespace
             if (!IsWindowVisible(h) || IsCloaked(h) || IsOwnProcessWindow(h)) continue;
             if (MonitorFromWindow(h, MONITOR_DEFAULTTONULL) != mon || !IsWindowFullscreen(h)) continue;
             if (IsShellWindow(h)) continue;
+            if (astra && IsAstraDepthWindow(h)) continue;   // (the 3D itself)
             // Full-screen TRANSPARENT overlays are not games: NVIDIA's overlay
             // (class CEF-OSC-WIDGET, NVIDIA Share.exe / NVIDIA Overlay.exe --
             // permanently up, WS_EX_LAYERED | NOACTIVATE | TOOLWINDOW),
@@ -3503,6 +3610,7 @@ namespace
                 Log("Weave: fullscreen window %p ('%s') went above the weave -- re-asserting topmost",
                     (void*)h, ForegroundExeBaseName(h).c_str());
             }
+            if (astra) { RaiseForAstra(app); return; }
             SetWindowPos(app.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             return;
@@ -3741,15 +3849,41 @@ namespace
         }
 
         RECT r = VisibleWindowRect(src), cur{};
+        // (abxylute 3D One: over the whole screen, the window's picture in its own shape.)
+        const bool whole = AstraOutput(app);
+        if (whole)
+        {
+            app.weaver.SetPictureShape(r.right - r.left, r.bottom - r.top);
+            r = app.srDisplayRect;
+        }
         GetWindowRect(app.hwnd, &cur);
         const bool rectChanged = !EqualRect(&r, &cur);
+        bool onTop = false;
+        if (whole)
+        {
+            // On top (the taskbar is, and must not show) while its program is in front;
+            // otherwise just above that program's window, as on any other output.
+            const bool is = (GetWindowLongPtr(app.hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+            onTop = AstraOnTop(app);
+            if (onTop)
+            {
+                bool over = false;   // (a game can put itself on top as well)
+                if (is)
+                    for (HWND h = GetWindow(src, GW_HWNDPREV); h && !over; h = GetWindow(h, GW_HWNDPREV)) over = h == app.hwnd;
+                // (Tried a few times a second at most: one over AstraDepth3D's own window
+                // as well can't be got above from here.)
+                static ULONGLONG s_next = 0;
+                if (!over && (!is || GetTickCount64() >= s_next)) { s_next = GetTickCount64() + 250; RaiseForAstra(app); }
+            }
+            else if (is) SetWindowPos(app.hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
 
         // Pin the overlay DIRECTLY ABOVE the source in the z-order (not global
         // topmost), so windows the user alt-tabs to occlude the weave. Only re-pin
         // when the source has risen above us (e.g. the game was just clicked/focused),
         // not every frame — that avoids constant z-order churn and flicker.
         const HWND above = GetWindow(src, GW_HWNDPREV);   // window directly above src
-        const bool zBad  = (above != app.hwnd);           // overlay isn't sitting above src
+        const bool zBad  = !onTop && (above != app.hwnd); // overlay isn't sitting above src
 
         if (rectChanged || zBad)
         {
@@ -3776,7 +3910,7 @@ namespace
         DWM_WINDOW_CORNER_PREFERENCE srcCornerPref = DWMWCP_DEFAULT;
         DwmGetWindowAttribute(src, DWMWA_WINDOW_CORNER_PREFERENCE,
                               &srcCornerPref, sizeof(srcCornerPref));
-        const bool wantRound = (srcCornerPref != DWMWCP_DONOTROUND);
+        const bool wantRound = !whole && (srcCornerPref != DWMWCP_DONOTROUND);
         const int  w         = r.right - r.left;
         const int  h         = r.bottom - r.top;
         // (Only when the shape changes: SetWindowRgn waits on the compositor,
@@ -3911,6 +4045,18 @@ namespace
         if (o == DisplayOutput::SR && app.srStandIn != DisplayOutput::SR) o = app.srStandIn;
         return o;
     }
+    // The weave window is kept out of screen captures, or the capture of the screen it is
+    // on would show its own picture again. Not on the abxylute 3D One: AstraDepth3D has
+    // to see it there (and that screen is not captured -- UsePassthrough).
+    void ApplyCaptureVisibility(AppState& app)
+    {
+        if (!app.hwnd) return;
+        const DWORD want = app.hideFromCapture && !AstraOutput(app) ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE;
+        DWORD now = WDA_NONE;
+        if (GetWindowDisplayAffinity(app.hwnd, &now) && now == want) return;
+        const BOOL ok = SetWindowDisplayAffinity(app.hwnd, want);
+        Log("Weave window %s screen captures%s", want == WDA_NONE ? "shown to" : "kept out of", ok ? "" : ": FAILED");
+    }
     // The weaver told which output, on which display, and how (before a session starts).
     void ApplyOutputChoice(AppState& app)
     {
@@ -3919,6 +4065,7 @@ namespace
         app.weaver.SetOutputOptions(Settings::ReadOutputAnaColours(), Settings::ReadOutputAnaStyle(), Settings::ReadOutputSwapEyes());
         app.weaver.SetFramePacking(Settings::ReadOutputFramePacking());
         ApplyZondisionOptions(app);
+        ApplyCaptureVisibility(app);
     }
 
     bool StartSRSession(AppState& app)
@@ -4006,8 +4153,16 @@ namespace
             else              app.weaver.LensEnable();
             // Default action: weave the screen (fullscreen SBS passthrough). If the
             // chosen source is the monitor but capture isn't running yet, start it.
-            if (app.source == SourceKind::CaptureMonitor && !app.capture.IsActive())
+            // (abxylute 3D One: that screen can't be the source, so the program in front on
+            // it is; with none to show, nothing is put over the screen. Katanga's picture
+            // needs no source.)
+            const bool astra = AstraOutput(app);
+            if (app.source == SourceKind::CaptureMonitor && (!app.capture.IsActive() || (astra && !app.foreignDisplay)) &&
+                !(astra && app.format == StereoFormat::Katanga))
+            {
                 UsePassthrough(app);
+                if (astra && app.source == SourceKind::CaptureMonitor) { SetWeaving(app, false); return; }
+            }
             // Bind the Katanga receiver if we're (re-)enabling weaving with
             // format == Katanga. Idempotent if already begun.
             if (app.format == StereoFormat::Katanga && !app.katanga.IsActive())
@@ -4015,6 +4170,8 @@ namespace
             app.captureRebind = true;   // re-register the converter output
             ApplyMode(app);
             ShowWindow(app.hwnd, katangaArmed ? SW_HIDE : SW_SHOW);
+            // (abxylute 3D One: the keyboard and controller stay with the program shown.)
+            if (astra && app.source == SourceKind::CaptureWindow && GetForegroundWindow() == app.hwnd) SetForegroundWindow(app.sourceWindow);
             // Opportunistic Enable on weave-start, in case the initial
             // Enable at app launch failed (e.g. SR Platform service was
             // still spinning up). Skipped if the user explicitly disabled
@@ -4191,7 +4348,8 @@ namespace
         // Automatic Detection, and the window is on the SR display: Auto
         // Stereo limited to it -- its 3D pictures woven, the rest 2D -- rather
         // than weaving the whole window in one layout.
-        if (app.autoInput && target && IsWindow(target) &&
+        // (Not on the abxylute 3D One: there the window's whole picture is what is shown.)
+        if (app.autoInput && !AstraOutput(app) && target && IsWindow(target) &&
             MonitorFromWindow(target, MONITOR_DEFAULTTONULL) == SrMonitor(app))
         {
             const HWND root = GetAncestor(target, GA_ROOT);
@@ -4308,9 +4466,68 @@ namespace
         return best;
     }
 
+    void TrayNotice(AppState& app, const char* title, const char* text, bool warning)
+    {
+        NOTIFYICONDATAA nid{ sizeof(nid) };
+        nid.hWnd = app.hwnd; nid.uID = 1; nid.uFlags = NIF_INFO; nid.dwInfoFlags = warning ? NIIF_WARNING : NIIF_INFO;
+        _snprintf_s(nid.szInfoTitle, _TRUNCATE, "%s", title);
+        _snprintf_s(nid.szInfo, _TRUNCATE, "%s", text);
+        Shell_NotifyIconA(NIM_MODIFY, &nid);
+    }
+
+    // The program in front on the 3D's display: the window in the foreground, else the
+    // last that was (Stereo Loom's panel is in front when its button is pressed), else
+    // the uppermost there. nullptr: only the desktop.
+    HWND FrontProgramWindow(AppState& app)
+    {
+        const HMONITOR mon = SrMonitor(app);
+        auto usable = [&](HWND h) {
+            return h && IsWindow(h) && IsWindowVisible(h) && !IsIconic(h) && !IsCloaked(h) && !IsOwnProcessWindow(h) &&
+                   MonitorFromWindow(h, MONITOR_DEFAULTTONULL) == mon && !IsShellWindow(h) && !IsAstraDepthWindow(h);
+        };
+        const HWND fg = GetForegroundWindow();
+        if (usable(fg)) return fg;
+        if (usable(app.lastForeground)) return app.lastForeground;
+        for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT))
+        {
+            if (GetWindowLongPtr(h, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)) continue;
+            if (GetWindow(h, GW_OWNER) || GetWindowTextLengthA(h) == 0) continue;
+            if (usable(h)) return h;
+        }
+        return nullptr;
+    }
+
+    // "This display" on the abxylute 3D One: the program in front on it. What was being
+    // shown is left as it was when there is none, or its window can't be captured.
+    void UseFrontProgram(AppState& app)
+    {
+        const HWND w = FrontProgramWindow(app);
+        if (w && app.source == SourceKind::CaptureWindow && app.sourceWindow == w && app.capture.IsActive()) return;
+        if (!w || !app.capture.StartWindow(w))
+        {
+            Log("abxylute 3D One: %s", w ? "the window in front could not be captured" : "no program in front to show in 3D");
+            TrayNotice(app, w ? "This program can't be shown in 3D" : "Nothing to show in 3D yet",
+                       w ? "Windows would not let its window be captured. If it runs as administrator, run Stereo Loom as administrator too."
+                         : "Open the 3D video or game first, full screen, then turn the 3D on. Pictures and videos can also be opened in Stereo Loom itself.", true);
+            return;
+        }
+        if (app.dxgiActive) { app.captureDxgi.Stop(); app.dxgiActive = false; }
+        app.wgcStuck = 0;
+        if (app.weavingEnabled) BeginCaptureWarmup(app);
+        app.source = SourceKind::CaptureWindow;
+        app.sourceWindow = w;
+        app.foreignDisplay = false;
+        app.captureRebind = true;
+        app.mode = OutputMode::WindowOverlay;
+        app.astraTop = true;
+        Log("abxylute 3D One: showing '%s' (%s)", WindowTitle(w).c_str(), ForegroundExeBaseName(w).c_str());
+        SetForegroundWindow(w);   // (from the panel: back to the program, as UseWindow does)
+    }
+
     void UsePassthrough(AppState& app)
     {
         DemoteVRFormatForLiveCapture(app);
+        if (AstraOutput(app)) { app.capture.SetCaptureCursor(false); UseFrontProgram(app); return; }
         app.sourceWindow = nullptr;
         app.capture.SetCaptureCursor(false);   // same screen as the real cursor → don't double it
         HMONITOR mon = SrMonitor(app);
@@ -5383,10 +5600,12 @@ namespace
         const bool katanga = app.format == StereoFormat::Katanga || app.katanga.IsReceiving();
         // This display, in Fullscreen or the Looking Glass: Auto Stereo (in the
         // glass, the pictures under it).
-        const bool thisDisplay = app.source == SourceKind::CaptureMonitor && !app.foreignDisplay && !katanga;
+        // (Neither on the abxylute 3D One: a window's whole picture is looked at, below.)
+        const bool astra = AstraOutput(app);
+        const bool thisDisplay = app.source == SourceKind::CaptureMonitor && !app.foreignDisplay && !katanga && !astra;
         const bool thisDisplayFull = thisDisplay && app.mode == OutputMode::Fullscreen;
         // A window picked before Automatic was: its 3D pictures, via Auto Stereo.
-        if (app.source == SourceKind::CaptureWindow && app.sourceWindow && IsWindow(app.sourceWindow) &&
+        if (!astra && app.source == SourceKind::CaptureWindow && app.sourceWindow && IsWindow(app.sourceWindow) &&
             MonitorFromWindow(app.sourceWindow, MONITOR_DEFAULTTONULL) == SrMonitor(app))
         {
             UseWindow(app, app.sourceWindow);
@@ -5636,6 +5855,8 @@ namespace
     {
         RECT target = app.srDisplayRect;
         HWND pub = app.katangaPublisherWnd;
+        const bool whole = AstraOutput(app);   // (abxylute 3D One: always the whole screen, a window's picture in its shape)
+        if (whole) app.weaver.SetPictureShape(0, 0);
         if (pub && IsWindow(pub) && !IsIconic(pub) &&
             MonitorFromWindow(pub, MONITOR_DEFAULTTONULL) == SrMonitor(app) &&
             !IsWindowFullscreen(pub))
@@ -5647,7 +5868,8 @@ namespace
                 cr.right > 0 && cr.bottom > 0)
             {
                 const RECT client{ tl.x, tl.y, tl.x + cr.right, tl.y + cr.bottom };
-                if (IntersectRect(&clipped, &client, &app.srDisplayRect))
+                if (whole) app.weaver.SetPictureShape(cr.right, cr.bottom);
+                else if (IntersectRect(&clipped, &client, &app.srDisplayRect))
                     target = clipped;
             }
         }
@@ -5777,6 +5999,7 @@ namespace
     void EnterAutoStereo(AppState& app)
     {
         if (app.autoStereo) return;
+        if (AstraOutput(app)) { Log("Auto Stereo: not on the abxylute 3D One (its whole screen is one picture)"); return; }
         UsePassthrough(app);
         if (app.mode != OutputMode::LookingGlass)   // (the glass: the pictures under it)
             app.mode = OutputMode::Fullscreen;
@@ -6866,6 +7089,7 @@ namespace
         }
 
         EnterAutoStereo(app);
+        if (!app.autoStereo) return;
 
         // Find the image under the cursor on the next analysed frame
         // (ProcessAutoStereoAnalysis); the whole window is the fallback.
@@ -6962,6 +7186,26 @@ namespace
         }
         app.renderer.SetVBlankMonitor(SrMonitor(app));
         PaceForSrRefresh(app, true);
+    }
+
+    // The output changed to or from the abxylute 3D One's while weaving: that screen
+    // can't be the source there, and a window's picture covers another place.
+    void AstraOutputChanged(AppState& app)
+    {
+        if (!app.weavingEnabled) return;
+        if (AstraOutput(app))
+        {
+            if (app.autoStereo) EndAutoStereo(app, "abxylute 3D One output");
+            if (app.source == SourceKind::CaptureMonitor && !app.foreignDisplay && app.format != StereoFormat::Katanga)
+            {
+                app.capture.Stop();
+                UsePassthrough(app);   // (the program in front)
+                if (app.source == SourceKind::CaptureMonitor) { SetWeaving(app, false); return; }
+            }
+        }
+        app.inputCtxKey = 0;   // (Automatic Detection: looked at again)
+        app.captureRebind = true;
+        ApplyMode(app);
     }
 
     void RenderFrame(AppState& app)
@@ -7316,11 +7560,12 @@ namespace
                 for (HWND h = GetWindow(app.katangaPublisherWnd, GW_HWNDPREV); h;
                      h = GetWindow(h, GW_HWNDPREV))
                     if (h == app.hwnd) { weAreAbove = true; break; }
-                if (!weAreAbove)
+                if (!weAreAbove && AstraOutput(app)) RaiseForAstra(app);
+                else if (!weAreAbove)
                     SetWindowPos(app.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
-            else if (nowReceiving)
+            else if (nowReceiving && !AstraOutput(app))   // (there: UpdateAstraOrder)
             {
                 // Fallback when publisher discovery failed: generic topmost.
                 SetWindowPos(app.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
@@ -8938,6 +9183,35 @@ namespace
             return 0;
         }
 
+        case WM_APP_ASTRA:   // panel: AstraDepth3D's list and starting it (see TrayIcon.h)
+        {
+            // (Off the window's thread: Windows asks for administrator approval, and AstraDepth3D is closed and started.)
+            static std::atomic<bool> s_busy{ false };
+            if (!app || s_busy.exchange(true)) return 0;
+            const UINT what = (UINT)wParam;
+            const std::wstring exe = what >= 2 ? AstraDepth::ExeOf(app->sourceWindow) : AstraDepth::OwnExe();
+            std::thread([hwnd, what, exe]() {
+                std::string msg = "That program has closed.";
+                bool ok = false;
+                if (what == 1) ok = AstraDepth::Start(msg);
+                else if (!exe.empty())
+                {
+                    // (Only what was put on the list from here is ever taken off it.)
+                    const bool on = what != 3, there = AstraDepth::ListingOf(exe) == AstraDepth::Listing::SideBySide;
+                    if (on || Settings::ReadAstraAdded(exe)) ok = AstraDepth::SetListed(exe, on, msg);
+                    else msg = "That program was on AstraDepth3D's list before Stereo Loom; it was left there.";
+                    if (ok && what >= 2 && on != there) Settings::WriteAstraAdded(exe, on);
+                }
+                NOTIFYICONDATAA nid{ sizeof(nid) };
+                nid.hWnd = hwnd; nid.uID = 1; nid.uFlags = NIF_INFO; nid.dwInfoFlags = ok ? NIIF_INFO : NIIF_WARNING;
+                _snprintf_s(nid.szInfoTitle, _TRUNCATE, "abxylute 3D One");
+                _snprintf_s(nid.szInfo, _TRUNCATE, "%s", msg.c_str());
+                Shell_NotifyIconA(NIM_MODIFY, &nid);
+                s_busy = false;
+            }).detach();
+            return 0;
+        }
+
         case WM_APP_PIN_INPUT:   // panel pin: this Stereo 3D Input is the default from now on
             if (app)
             {
@@ -9862,6 +10136,14 @@ static void LoopBody(AppState& app, bool frame, bool panel)
             }
             else
                 strncpy_s(gs.sourceName, app.foreignDisplay ? "Display" : "Monitor", _TRUNCATE);
+            // (abxylute 3D One: the program being shown, for AstraDepth3D's list.)
+            gs.astraOutput = AstraOutput(app);
+            if (gs.astraOutput && app.source == SourceKind::CaptureWindow && app.sourceWindow && IsWindow(app.sourceWindow))
+            {
+                static HWND s_exeOf = nullptr; static std::wstring s_exe;
+                if (s_exeOf != app.sourceWindow) { s_exeOf = app.sourceWindow; s_exe = AstraDepth::ExeOf(app.sourceWindow); }
+                gs.sourceExe = s_exe;
+            }
             const auto tGui0 = std::chrono::steady_clock::now();
             bool guiChanged = false;
             // (Drawn with the lock let go: the panel has its own device and reads
@@ -10261,6 +10543,7 @@ static void LoopBody(AppState& app, bool frame, bool panel)
                          (app.weaver.HasWeaver() && (LensOnlyWanted(app) && !app.weaver.IsPlainOutput()) != app.weaver.IsLensOnly()))   // (... and the light field's lens-only session)
                 {
                     const bool outputChanged = wantOutput != app.outputSeen || wantDevice != app.outputDeviceSeen;
+                    const bool toAstra = (wantOutput & 0xFF) == (int)DisplayOutput::AstraDepth, fromAstra = (app.outputSeen & 0xFF) == (int)DisplayOutput::AstraDepth;
                     app.weaverChoiceSeen = wantWeaver;
                     app.outputSeen = wantOutput; app.outputDeviceSeen = wantDevice;
                     if (app.weaver.HasWeaver())
@@ -10277,10 +10560,12 @@ static void LoopBody(AppState& app, bool frame, bool panel)
                             app.lateLatchingApplied = -1;
                             app.captureRebind = true;   // (the new weaver needs its input)
                         }
+                        else ApplyOutputChoice(app);
                     }
                     else ApplyOutputChoice(app);
                     // (Another output may be on another display: the weave window moves there.)
                     if (outputChanged) HandleDisplayChange(app);
+                    if (toAstra != fromAstra) AstraOutputChanged(app);
                 }
                 // Anti-crosstalk (panel): applied when it changes, and to a new weaver.
                 {
@@ -10372,6 +10657,7 @@ static void LoopBody(AppState& app, bool frame, bool panel)
             if (nowMs - s_lastWeaveZCheckMs >= 250)
             {
                 s_lastWeaveZCheckMs = nowMs;
+                UpdateAstraOrder(app);
                 KeepWeaveAboveFullscreenApps(app);
             }
         }
@@ -10434,6 +10720,8 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int)
     SetUnhandledExceptionFilter(SrLoomCrashHandler);
     // Stereo Loom run again as administrator for one Samsung Hub change (SamsungHub::SetPopup): that alone, then out.
     if (const int hub = SamsungHub::RunElevatedPart(lpCmdLine); hub >= 0) return hub;
+    // ... or for AstraDepth3D's list (AstraDepth::SetListed).
+    if (const int astra = AstraDepth::RunElevatedPart(lpCmdLine); astra >= 0) return astra;
     // No IME / Text Services on Stereo Loom's threads: its hooks run inside every
     // PeekMessage and talk to other processes, a known source of message-pump
     // stalls in games. (Must come before any window is created.)
@@ -10515,8 +10803,8 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int)
     // start-up (the session is closed again before the main loop; weaving
     // opens its own).
     // (Only for the Leia SR output. Without the SR Platform installed, Leia SR stands
-    // in as a Zondision display's output where there is one, else anaglyph -- so
-    // Stereo Loom is of use on any PC. With the platform installed but its service
+    // in as a Zondision display's output where there is one, the abxylute 3D One's where
+    // its AstraDepth3D is installed, else anaglyph -- so Stereo Loom is of use on any PC. With the platform installed but its service
     // not answering, as it always was: an error.)
     {
         const DisplayOutput chosen = (DisplayOutput)Settings::ReadDisplayOutput();
@@ -10526,7 +10814,8 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int)
             if (!SRWeaver::RuntimePresent())
             {
                 RECT zr{};
-                app.srStandIn = Zondision::FindDisplay(zr) ? DisplayOutput::Zondision : DisplayOutput::Anaglyph;
+                app.srStandIn = Zondision::FindDisplay(zr) ? DisplayOutput::Zondision :
+                                AstraDepth::Installed()    ? DisplayOutput::AstraDepth : DisplayOutput::Anaglyph;
                 Log("WinMain: no SR Platform -- %s output used instead (Settings, Display Output to choose)", DisplayOutputName(app.srStandIn));
             }
             else if (!app.weaver.CreateContext(10.0, false))
@@ -10601,8 +10890,9 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int)
 
     // Exclude our own window from screen capture so passthrough / monitor weaving
     // doesn't recursively capture its own output (no feedback loop).
-    if (excludeFromCapture)
-        SetWindowDisplayAffinity(app.hwnd, WDA_EXCLUDEFROMCAPTURE);
+    // (Not on the abxylute 3D One: see ApplyCaptureVisibility.)
+    app.hideFromCapture = excludeFromCapture;
+    ApplyCaptureVisibility(app);
 
     // No DWM show/hide/resize animations on the weave window. Mode switches
     // (Looking Glass <-> Fullscreen) restyle + resize it, and the animation
@@ -10632,7 +10922,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int)
                                    d.left, d.top, d.right - d.left, d.bottom - d.top,
                                    nullptr, nullptr, hInstance, nullptr);
         if (!app.hwnd) { ShowError("Failed to create output window."); return 3; }
-        if (excludeFromCapture) SetWindowDisplayAffinity(app.hwnd, WDA_EXCLUDEFROMCAPTURE);
+        ApplyCaptureVisibility(app);
         const BOOL noTransitions = TRUE;
         DwmSetWindowAttribute(app.hwnd, 3, &noTransitions, sizeof(noTransitions));
         if (!app.renderer.Initialize(app.hwnd)) return 4;

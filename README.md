@@ -12,7 +12,8 @@ for every display.
 
 A lightweight Windows tray app that shows stereo 3D on 3D displays: it weaves
 for **Simulated Reality** displays (Samsung Odyssey 3D, Acer SpatialLabs, and
-other LeiaSR / Dimenco panels), drives **Zondision** displays (the Zimo M1), and
+other LeiaSR / Dimenco panels), drives **Zondision** displays (the Zimo M1), shows
+its 3D on the **abxylute 3D One** handheld, and
 can output anaglyph, side by side, top and bottom, interleaved, HDMI frame-packed or
 3D Vision 3D for glasses,
 3D TVs and projectors on any display. Point it at your screen, a window, or a
@@ -105,6 +106,26 @@ the stereo format, Gaussian Splats) works the same whichever is chosen.
   The screen goes black for a moment while the display switches between 2D and
   3D, instead of flickering (Hide 3D Switch Flicker turns this off). The eye
   tracker drives Gaussian Splats and head tracking as the SR one does.
+- **abxylute 3D One** (experimental: not yet tried on the handheld itself): the
+  glasses-free 3D handheld's own screen. There is no SDK for it; the
+  **AstraDepth3D** that comes with it follows your eyes and weaves whatever fills
+  the screen, so Stereo Loom fills the screen with side by side 3D and leaves the
+  weave to it. Every input format works (top and bottom, anaglyph, interleaved,
+  Gaussian Splats and the rest). To set it up:
+  1. In Display Output choose **abxylute 3D One**, then press **Set Up
+     AstraDepth3D**. This puts Stereo Loom on AstraDepth3D's list of side by side
+     programs (`gamelist.json`, which is backed up first) and restarts
+     AstraDepth3D; Windows asks for administrator approval. It is needed once, and
+     again if you move `StereoLoom.exe` to another folder.
+  2. Open the video or game, full screen, and turn Stereo Loom on (Ctrl+Alt+W), or
+     open the file in Stereo Loom itself.
+  3. Turn AstraDepth3D's 3D on with **Ctrl+Up** or the handheld's 3D button. Turn it
+     off the same way to use Stereo Loom's panel or the desktop.
+
+  If a program still shows wrongly (each half of the screen with a flat picture),
+  try **List *program* Too** under the setting. On this output Stereo Loom shows the
+  program in front rather than the screen, and Looking Glass and finding 3D
+  pictures on a web page are not available: the whole screen is one picture.
 - **Anaglyph**: red / cyan, green / magenta or amber / blue glasses, on any
   display. Optimised (Dubois' matrices, least ghosting with red / cyan), Colour,
   Half Colour or Grey.
@@ -131,10 +152,11 @@ the stereo format, Gaussian Splats) works the same whichever is chosen.
   [Vision Restoration](https://github.com/oscardelatorre/VisionRestoration)), and
   "Set up stereoscopic 3D" on in the NVIDIA Control Panel.
 
-Each non-SR output can go to any display (automatic: the Zondision display, or
-the primary), and **Swap Eyes** turns the eyes round for glasses or a display
+Each non-SR output can go to any display (automatic: the Zondision display, the
+3D One's built-in screen, or the primary), and **Swap Eyes** turns the eyes round for glasses or a display
 that starts with the other eye. Without the SR Platform installed, Stereo Loom
-starts with anaglyph (or Zondision, where a Zondision display is found).
+starts with anaglyph (or Zondision, where a Zondision display is found, or
+abxylute 3D One, where AstraDepth3D is installed).
 
 ### Weaving options
 - **Weaver**: the SR SDK's weaver on Direct3D 11 (the default) or on Direct3D 12
@@ -235,6 +257,8 @@ Auto (follows Windows), Light or Dark, and remembers your choice.
   (the SR Service must be running: it provides the `SimulatedReality*.dll`s and
   the eye tracking). An out-of-date runtime can be missing the modern weaver API.
 - For a **Zondision** display: Zondision's own software installed and running.
+- For the **abxylute 3D One**: its AstraDepth3D, which comes with it (and is on
+  abxylute's download page), installed and running.
 - For **3D Vision**: an NVIDIA card with the 3D Vision driver restored
   (Vision Restoration), and the emitter and glasses.
 - For **Katanga**: Katanga running before the output is chosen.
@@ -342,6 +366,11 @@ cmake --build build/x64 --config Release
   (MIT) worked out how to ask Samsung Odyssey 3D Hub to turn off its fullscreen
   "convert to 3D" popup and to put the preference back. Stereo Loom's Samsung 3D Popup
   switch (Settings, Samsung Odyssey 3D) works the same way.
+- **[nautymac](https://github.com/nautymac)**: their
+  [Flato3D](https://github.com/nautymac/Flato3D-SR) and
+  [OnePad](https://github.com/nautymac/OnePad) (MIT) worked out how the abxylute 3D
+  One's AstraDepth3D is told that a program is side by side already, and its
+  hotkeys. Stereo Loom's abxylute 3D One output works the same way.
 - **[oneup03](https://github.com/oneup03)**: [NV3D-Lib](https://github.com/oneup03/NV3D-Lib)
   (LGPL 2.1) drives the 3D Vision output.
 - **[oscardelatorre](https://github.com/oscardelatorre)**:
@@ -351,7 +380,7 @@ cmake --build build/x64 --config Release
 ## Licence
 
 MIT (see `LICENSE`). Third-party parts (Dear ImGui, NPClient, the 1 Euro
-Filter, the **Inter** font, stb_image, Odyssey Stereo Controls, NV3D-Lib, NVAPI) are listed with their licences in
+Filter, the **Inter** font, stb_image, Odyssey Stereo Controls, Flato3D, OnePad, NV3D-Lib, NVAPI) are listed with their licences in
 `THIRD_PARTY_NOTICES.txt`. Links against Leia's **SR SDK** (MIT); the SR
 Platform runtime must be installed separately. Zondision display support uses
 Zondision's 3DS SDK, redistributed under the Zondision SDK and API Licence

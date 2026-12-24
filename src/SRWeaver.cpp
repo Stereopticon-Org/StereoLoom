@@ -1,6 +1,7 @@
 #include "SRWeaver.h"
 #include "Settings.h"
 #include "Zondision.h"
+#include "AstraDepth.h"
 
 // Allows SR::TryGetDisplayManagerInstance() (lazy-bound display manager).
 #define SRDISPLAY_LAZYBINDING
@@ -1134,7 +1135,8 @@ namespace
 }
 
 // Where a non-SR output goes: the display picked (Settings OutputDisplay), else for
-// Zondision the Zondision display, else the primary.
+// Zondision the Zondision display and for the abxylute 3D One its own screen (another
+// may be plugged in), else the primary.
 bool SRWeaver::PlainDisplayRect(RECT& out)
 {
     if (!m_outputDevice.empty())
@@ -1144,6 +1146,7 @@ bool SRWeaver::PlainDisplayRect(RECT& out)
         if (f.found) { out = f.rc; return true; }
     }
     if (m_output == DisplayOutput::Zondision && Zondision::FindDisplay(out)) return true;
+    if (m_output == DisplayOutput::AstraDepth && AstraDepth::FindDisplay(out)) return true;
     MONITORINFO mi{ sizeof(mi) };
     if (!GetMonitorInfoW(MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), &mi)) return false;
     out = mi.rcMonitor;

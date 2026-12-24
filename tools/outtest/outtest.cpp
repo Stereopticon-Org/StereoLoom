@@ -64,6 +64,25 @@ int main()
     expect("Side-by-Side: right half is R", 6, 4, 50, 50, 200);
     run(DisplayOutput::SideBySide, 0, 0, true, 0, 0);
     expect("Side-by-Side swapped: left half is R", 1, 4, 50, 50, 200);
+    // The abxylute 3D One: side by side, a picture of another shape whole with black round it.
+    run(DisplayOutput::AstraDepth, 0, 0, false, 0, 0);
+    expect("3D One: left half is L", 0, 0, 200, 50, 50);
+    expect("3D One: right half is R", 7, 7, 50, 50, 200);
+    enc.SetPictureShape(2, 1);   // (wide, on this square screen: the middle half of the rows)
+    run(DisplayOutput::AstraDepth, 0, 0, false, 0, 0);
+    expect("3D One, wide picture: black above", 1, 1, 0, 0, 0);
+    expect("3D One, wide picture: L from its top row", 0, 2, 200, 50, 50);
+    expect("3D One, wide picture: R to its bottom row", 7, 5, 50, 50, 200);
+    expect("3D One, wide picture: black below", 6, 6, 0, 0, 0);
+    enc.SetPictureShape(1, 2);   // (tall: the middle half of each eye's columns)
+    run(DisplayOutput::AstraDepth, 0, 0, false, 0, 0);
+    expect("3D One, tall picture: black left of L", 0, 4, 0, 0, 0);
+    expect("3D One, tall picture: L", 1, 4, 200, 50, 50);
+    expect("3D One, tall picture: black between the eyes", 3, 4, 0, 0, 0);
+    expect("3D One, tall picture: R", 6, 4, 50, 50, 200);
+    run(DisplayOutput::SideBySide, 0, 0, false, 0, 0);
+    expect("Side-by-Side: that shape is not for it", 0, 4, 200, 50, 50);
+    enc.SetPictureShape(0, 0);
     run(DisplayOutput::TopAndBottom, 0, 0, false, 0, 0);
     expect("Top-and-Bottom: top is L", 4, 1, 200, 50, 50);
     expect("Top-and-Bottom: bottom is R", 4, 6, 50, 50, 200);

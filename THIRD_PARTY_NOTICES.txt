@@ -13,6 +13,10 @@ with the following third-party software. Their licences are reproduced below.
      Platform runtime is installed separately.
   7. Odyssey Stereo Controls (MIT): how Samsung Odyssey 3D Hub is asked to
      turn its fullscreen popup off and back on (src/SamsungHub.cpp).
+  8. NV3D-Lib (LGPL 2.1): the 3D Vision output, where built with it.
+  9. NVIDIA NVAPI (MIT): with NV3D-Lib.
+ 10. Flato3D and OnePad (MIT): how the abxylute 3D One's AstraDepth3D is told
+     about a program, and its hotkeys (src/AstraDepth.cpp, src/AstraList.cpp).
 
 
 ------------------------------------------------------------------------------
@@ -506,6 +510,37 @@ library's include/ and lib/x64/Release-MT/ in lib/NV3D-Lib and build.
 
 SPDX-FileCopyrightText: Copyright (c) 2024 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 SPDX-License-Identifier: MIT
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------
+10. Flato3D and OnePad
+   https://github.com/nautymac/Flato3D-SR
+   https://github.com/nautymac/OnePad
+   Stereo Loom's abxylute 3D One output (src/AstraDepth.cpp, src/AstraList.cpp)
+   follows them on where AstraDepth3D keeps its list of programs, the form of an
+   entry, when the list is read, and the hotkey for its 3D.
+------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 nautymac
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

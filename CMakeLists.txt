@@ -198,6 +198,10 @@ add_executable(StereoLoom WIN32
     src/OutputEncoder.h
     src/Zondision.cpp
     src/Zondision.h
+    src/AstraDepth.cpp
+    src/AstraDepth.h
+    src/AstraList.cpp
+    src/AstraList.h
     src/Vision3D.cpp
     src/Vision3D.h
     src/KatangaOutput.cpp
@@ -487,6 +491,13 @@ if(EXISTS "${ORT_DIR}/ort/build/native/include/onnxruntime_cxx_api.h" AND EXISTS
     target_link_libraries(looktest PRIVATE "${ORT_DIR}/ort/runtimes/win-x64/native/onnxruntime.lib" delayimp)
     target_link_options(looktest PRIVATE /DELAYLOAD:onnxruntime.dll)
 endif()
+
+# astratest: AstraDepth3D's game list (the abxylute 3D One) read and changed as text.
+# Not part of the app; builds anywhere:
+#   cmake --build build/x64 --config Release --target astratest
+add_executable(astratest EXCLUDE_FROM_ALL tools/astratest/astratest.cpp src/AstraList.cpp)
+target_include_directories(astratest PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(astratest PRIVATE _CRT_SECURE_NO_WARNINGS)
 
 # zimotest: the carried Zondision DLLs unpack and load (only where they are built).
 if(TARGET ZimoAdapter)

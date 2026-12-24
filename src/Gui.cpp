@@ -7,6 +7,7 @@
 #include "SamsungHub.h"   // run-at-startup / start-in-tray persistence
 #include "SRWeaver.h"     // (Display Output: is the SR Platform here)
 #include "Zondision.h"
+#include "AstraDepth.h"
 #include "Vision3D.h"
 #include "resource.h"   // IDI_TRAY (app icon)
 
@@ -1431,7 +1432,9 @@ bool Gui::Render(GuiState& state)
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive,  g_accent);
                 ImGui::PushStyleColor(ImGuiCol_Text,          g_accentText);
             }
+            if (state.astraOutput) ImGui::BeginDisabled();   // (abxylute 3D One: its whole screen is one picture)
             if (ImGui::Button("Looking Glass", ImVec2(half, 0))) post(ID_TRAY_LOOKING_GLASS);
+            if (state.astraOutput) ImGui::EndDisabled();
             if (lgActive) ImGui::PopStyleColor(4);
 
             // Row 2: paired buttons-as-combos for "Other Displays" and "Window".
@@ -2155,15 +2158,16 @@ bool Gui::Render(GuiState& state)
                 static const char* const kOut[(int)DisplayOutput::Count] = {
                     "Leia SR (default)", "Zondision", "Anaglyph", "Side-by-Side (Half)", "Top-and-Bottom (Half)",
                     "Row Interleaved", "Column Interleaved", "Checkerboard", "HDMI Frame Packing", "3D Vision",
-                    "Side-by-Side (Full)", "Top-and-Bottom (Full)", "Katanga" };
+                    "Side-by-Side (Full)", "Top-and-Bottom (Full)", "Katanga", "abxylute 3D One" };
                 // (Shown in this order; stored by their numbers, DisplayOutput.)
                 static const DisplayOutput kOrder[] = {
-                    DisplayOutput::SR, DisplayOutput::Zondision, DisplayOutput::Vision3D, DisplayOutput::Anaglyph,
+                    DisplayOutput::SR, DisplayOutput::Zondision, DisplayOutput::AstraDepth, DisplayOutput::Vision3D, DisplayOutput::Anaglyph,
                     DisplayOutput::SideBySide, DisplayOutput::FullSideBySide, DisplayOutput::TopAndBottom, DisplayOutput::FullTopAndBottom,
                     DisplayOutput::RowInterleaved, DisplayOutput::ColumnInterleaved, DisplayOutput::Checkerboard,
                     DisplayOutput::FramePacking, DisplayOutput::Katanga };
                 row("Output", "What the 3D is drawn as. Leia SR: an SR display (Samsung Odyssey 3D, Acer SpatialLabs and others). "
-                              "Zondision: a Zondision display such as the Zimo M1. Anaglyph: coloured glasses on any display. "
+                              "Zondision: a Zondision display such as the Zimo M1. abxylute 3D One: that handheld's own screen, "
+                              "through the AstraDepth3D that comes with it. Anaglyph: coloured glasses on any display. "
                               "Side-by-Side and Top-and-Bottom: Half for a 3D TV or projector in its 3D mode (each eye squeezed), Full "
                               "for a display taking each eye at full size (Stereo Loom picks a double-wide / -tall mode where "
                               "there is one). Katanga: to Katanga, for a VR headset. Interleaved and Checkerboard: "
@@ -2457,12 +2461,14 @@ bool Gui::Render(GuiState& state)
                     }
                     char devA[64] = {};
                     WideCharToMultiByte(CP_UTF8, 0, s_dev.c_str(), -1, devA, sizeof(devA) - 1, nullptr, nullptr);
-                    const char* devLabel = cur == (int)DisplayOutput::Zondision ? "Automatic (the Zondision display)" : "Automatic (primary)";
+                    const char* const autoLabel = cur == (int)DisplayOutput::Zondision  ? "Automatic (the Zondision display)" :
+                                                  cur == (int)DisplayOutput::AstraDepth ? "Automatic (the built-in screen)" : "Automatic (primary)";
+                    const char* devLabel = autoLabel;
                     for (const MonEntry& m : s_outMons) if (devA[0] && _stricmp(m.gdi, devA) == 0) devLabel = m.label;
                     row("Display", "Which display the 3D goes to.");
                     if (ImGui::BeginCombo("##outdisp", devLabel))
                     {
-                        if (ImGui::Selectable(cur == (int)DisplayOutput::Zondision ? "Automatic (the Zondision display)" : "Automatic (primary)", !devA[0]))
+                        if (ImGui::Selectable(autoLabel, !devA[0]))
                         { s_dev.clear(); Settings::WriteOutputDisplay(s_dev); }
                         for (int i = 0; i < (int)s_outMons.size(); ++i)
                         {
@@ -2594,7 +2600,73 @@ bool Gui::Render(GuiState& state)
                     }
                 }
                 else if (cur == (int)DisplayOutput::SR && !SRWeaver::RuntimePresent())
-                    ImGui::TextDisabled("No SR Platform on this PC: Anaglyph (or a Zondision display) is used instead.");
+                {
+                    ImGui::PushTextWrapPos(0.0f);
+                    ImGui::TextDisabled("No SR Platform on this PC: Anaglyph (or a Zondision display, or the abxylute 3D One's screen) is used instead.");
+                    ImGui::PopTextWrapPos();
+                }
+                // The abxylute 3D One: is its AstraDepth3D here, running, and told that Stereo
+                // Loom's picture is side by side (AstraDepth.h).
+                if (cur == (int)DisplayOutput::AstraDepth)
+                {
+                    using Listing = AstraDepth::Listing;
+                    static bool s_aHere = false, s_aRuns = false, s_aOurs = false;
+                    static Listing s_aSelf = Listing::NoList, s_aProg = Listing::NoList;
+                    static std::wstring s_aExe;
+                    static ULONGLONG s_aNext = 0;
+                    if (GetTickCount64() >= s_aNext || s_aExe != state.sourceExe)
+                    {
+                        // (A list read and the processes gone through: every 2 s, not every frame.)
+                        s_aNext = GetTickCount64() + 2000;
+                        s_aExe  = state.sourceExe;
+                        s_aHere = AstraDepth::Installed();
+                        s_aRuns = s_aHere && AstraDepth::Running();
+                        s_aSelf = s_aHere ? AstraDepth::ListingOf(AstraDepth::OwnExe()) : Listing::NoList;
+                        s_aProg = s_aHere && !s_aExe.empty() ? AstraDepth::ListingOf(s_aExe) : Listing::NoList;
+                        s_aOurs = !s_aExe.empty() && Settings::ReadAstraAdded(s_aExe);
+                    }
+                    ImGui::PushTextWrapPos(0.0f);
+                    if (!s_aHere)
+                        ImGui::TextDisabled("AstraDepth3D was not found. It comes with the 3D One (and is on abxylute's download page), and is what makes the 3D on its screen.");
+                    else if (s_aSelf == Listing::NoList)
+                        ImGui::TextDisabled("AstraDepth3D's list of programs (gamelist.json) is missing, or in a form Stereo Loom does not know.");
+                    else if (s_aSelf != Listing::SideBySide)
+                        ImGui::TextDisabled("AstraDepth3D has to be told once that Stereo Loom's picture is side by side already.");
+                    else if (!s_aRuns)
+                        ImGui::TextDisabled("AstraDepth3D is not running.");
+                    else
+                        ImGui::TextDisabled("Ready. Make the video or game full screen, then turn AstraDepth3D's 3D on with Ctrl+Up or the "
+                                            "3D button. Turn it off the same way to use this panel.");
+                    ImGui::PopTextWrapPos();
+                    if (s_aHere && s_aSelf != Listing::NoList && s_aSelf != Listing::SideBySide)
+                    {
+                        if (ImGui::Button("Set Up AstraDepth3D", ImVec2(-FLT_MIN, 0))) PostMessageA(m_mainHwnd, WM_APP_ASTRA, 0, 0);
+                        otip("Puts Stereo Loom on AstraDepth3D's list of side by side programs, then closes AstraDepth3D and starts it "
+                             "again so that it reads the list. Windows asks for administrator approval (the list is in Program Files; "
+                             "a copy of it as it was is kept beside it). Needed again if Stereo Loom is moved to another folder.");
+                    }
+                    else if (s_aHere && s_aSelf == Listing::SideBySide && !s_aRuns)
+                    {
+                        if (ImGui::Button("Start AstraDepth3D", ImVec2(-FLT_MIN, 0))) PostMessageA(m_mainHwnd, WM_APP_ASTRA, 1, 0);
+                    }
+                    // The program being shown on the list too: AstraDepth3D may go by the one in front.
+                    if (s_aSelf == Listing::SideBySide && !s_aExe.empty() && s_aProg != Listing::NoList)
+                    {
+                        const bool on = s_aProg == Listing::SideBySide, fixed = s_aProg == Listing::Other || (on && !s_aOurs);
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::Text("List %s Too", AstraDepth::FileName(s_aExe).c_str());
+                        otip(fixed ? "AstraDepth3D's list has this program already; Stereo Loom leaves that as it is."
+                                   : "Only if the 3D looks wrong while this program is shown (each half of the screen with a flat picture, or the "
+                                     "two pictures side by side made into 3D by AI): AstraDepth3D may be going by the program in front, not by "
+                                     "Stereo Loom's picture over it. This puts the program on its list as side by side as well; turn it off to "
+                                     "take it off again. AstraDepth3D is restarted, and Windows asks for administrator approval.");
+                        ImGui::SameLine();
+                        ImGui::SetCursorPosX(ImGui::GetWindowWidth() - RowToggleW() - ImGui::GetStyle().WindowPadding.x);
+                        if (fixed) ImGui::BeginDisabled();
+                        if (ToggleSwitch("##astraprog", on)) PostMessageA(m_mainHwnd, WM_APP_ASTRA, on ? 3 : 2, 0);
+                        if (fixed) ImGui::EndDisabled();
+                    }
+                }
             }
         }
 

@@ -1,6 +1,6 @@
 // OutputEncoder.h -- the two eyes drawn for a display that is not a Leia SR one:
 // anaglyph for coloured glasses, side by side or top and bottom for a 3D TV (or a
-// Zondision display, which weaves side by side itself), and row / column /
+// Zondision display or the abxylute 3D One, which weave side by side themselves), and row / column /
 // checkerboard interleaving for passive and DLP 3D displays. SRWeaver uses it in
 // place of the SR weave, from the same side-by-side picture, into the same back
 // buffer: everything before it (capture, conversion, look-around) is unchanged.
@@ -33,6 +33,10 @@ namespace srw
         // blackNear, black is near in it (the display wants white near).
         struct ZLayout { enum { SideBySide, TopBottom, Rows, Alternate, ColourDepth }; };
         void SetZondisionLayout(int layout, bool depthLeft = false, bool blackNear = false);
+        // The abxylute 3D One: the shape the picture is to be seen in (a window's width
+        // and height), shown whole with black round it where the screen's is another;
+        // 0, 0: over all of the screen.
+        void SetPictureShape(int width, int height) { m_shapeW = width; m_shapeH = height; }
         // Black instead of the picture (while a display switches mode).
         void SetBlack(bool on) { m_black = on; }
         int EyeWidth() const { return m_eyeW; }
@@ -62,6 +66,7 @@ namespace srw
         bool                      m_depthLeft = false, m_blackNear = false;
         bool                      m_black = false, m_field = false;
         int                       m_mode = 0;
-        float                     m_cbData[36] = {};
+        int                       m_shapeW = 0, m_shapeH = 0;
+        float                     m_cbData[40] = {};
     };
 }

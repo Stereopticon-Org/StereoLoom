@@ -42,6 +42,8 @@ namespace srw
         int          framePackMode = 0;      // index into FramePackPresets
         char         sourceName[160] = "";   // what's being weaved (window title / "Monitor")
         HMONITOR     srMonitor      = nullptr; // the SR display's monitor ("This Display")
+        bool         astraOutput    = false;   // the output is the abxylute 3D One's (AstraDepth3D)
+        std::wstring sourceExe;                // ... and the program being shown on it (its whole path; empty: none)
         HMONITOR     captureMonitor = nullptr; // the monitor currently being captured
         bool         foreignDisplay = false;   // a picked (non-SR) display is the active source
         bool         autoStereo     = false;   // Auto Stereo detection is on

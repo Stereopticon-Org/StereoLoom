@@ -1,0 +1,334 @@
+// AstraDepth.cpp -- see AstraDepth.h. The list itself, as text: AstraList.
+#include "AstraDepth.h"
+#include "AstraList.h"
+#include "Common.h"
+#include <shellapi.h>
+#include <shlobj.h>
+#include <tlhelp32.h>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "user32.lib")
+
+namespace srw::AstraDepth
+{
+namespace
+{
+    const wchar_t* const kExe = L"AstraDepth3D.exe";
+
+    // What the administrator run answers with: one of these, and flags.
+    enum : int { kOk = 0, kNotHere = 1, kNotAList = 2, kNotWritten = 3, kBadCommand = 4, kOtherType = 5,
+                 kResult = 0x0F,
+                 kStartIt = 0x10,       // AstraDepth3D is closed: whoever asked is to start it
+                 kStillOpen = 0x20 };   // ... or could not be closed
+
+    bool Exists(const std::wstring& p) { const DWORD a = GetFileAttributesW(p.c_str()); return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY); }
+
+    // Its folder, without the closing '\' ("": not installed).
+    std::wstring Dir()
+    {
+        const KNOWNFOLDERID* const roots[] = { &FOLDERID_ProgramFilesX86, &FOLDERID_ProgramFiles };
+        for (const KNOWNFOLDERID* id : roots)
+        {
+            wchar_t* p = nullptr;
+            std::wstring d;
+            if (SUCCEEDED(SHGetKnownFolderPath(*id, 0, nullptr, &p)) && p) d = std::wstring(p) + L"\\AstraDepth3D";
+            CoTaskMemFree(p);
+            if (!d.empty() && Exists(d + L"\\" + kExe)) return d;
+        }
+        return std::wstring();
+    }
+
+    bool ReadAll(const std::wstring& path, std::string& out)
+    {
+        out.clear();
+        FILE* f = nullptr;
+        if (_wfopen_s(&f, path.c_str(), L"rb") || !f) return false;
+        std::vector<char> buf(65536);
+        size_t n;
+        while ((n = fread(buf.data(), 1, buf.size(), f)) > 0 && out.size() < 32u * 1024 * 1024) out.append(buf.data(), n);
+        const bool ok = !ferror(f);
+        fclose(f);
+        return ok;
+    }
+
+    // (Written beside it whole, then put in its place: never half a list.)
+    bool WriteAll(const std::wstring& path, const std::string& text)
+    {
+        const std::wstring tmp = path + L".stereoloom-new";
+        FILE* f = nullptr;
+        if (_wfopen_s(&f, tmp.c_str(), L"wb") || !f) return false;
+        bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+        ok = (fclose(f) == 0) && ok;
+        if (ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+        DeleteFileW(tmp.c_str());
+        return false;
+    }
+
+    // A program as the list names it: "<folder>\<program>.exe". False: it can't be named there.
+    bool EntryOf(const std::wstring& exe, std::string& entry, std::string& why)
+    {
+        entry.clear();
+        const size_t cut = exe.find_last_of(L'\\');
+        const size_t up = cut == std::wstring::npos || cut == 0 ? std::wstring::npos : exe.find_last_of(L'\\', cut - 1);
+        const std::wstring name = cut == std::wstring::npos ? exe : exe.substr(cut + 1);
+        if (up == std::wstring::npos) { why = "AstraDepth3D's list needs the program to be in a folder. Move " + FileName(exe) + " into one and try again."; return false; }
+        for (wchar_t c : exe.substr(up + 1)) entry += c >= 0x20 && c < 0x7F ? (char)c : '?';
+        if (AstraList::ValidEntry(entry)) return true;
+        why = FileName(exe) + "'s folder has letters AstraDepth3D's list can't be given. Put it in a folder with a plain English name and try again.";
+        return false;
+    }
+
+    std::wstring PathOf(HANDLE process)
+    {
+        std::vector<wchar_t> p(32768);
+        DWORD n = (DWORD)p.size();
+        return QueryFullProcessImageNameW(process, 0, p.data(), &n) ? std::wstring(p.data(), n) : std::wstring();
+    }
+
+    bool IsAdministrator(HANDLE process)
+    {
+        HANDLE tok = nullptr;
+        if (!OpenProcessToken(process, TOKEN_QUERY, &tok)) return false;
+        TOKEN_ELEVATION e{};
+        DWORD n = 0;
+        const bool on = GetTokenInformation(tok, TokenElevation, &e, sizeof(e), &n) && e.TokenIsElevated;
+        CloseHandle(tok);
+        return on;
+    }
+
+    // The processes there are of it, by name.
+    std::vector<DWORD> Processes()
+    {
+        std::vector<DWORD> out;
+        const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap == INVALID_HANDLE_VALUE) return out;
+        PROCESSENTRY32W pe{}; pe.dwSize = sizeof(pe);
+        for (BOOL more = Process32FirstW(snap, &pe); more; more = Process32NextW(snap, &pe))
+            if (_wcsicmp(pe.szExeFile, kExe) == 0) out.push_back(pe.th32ProcessID);
+        CloseHandle(snap);
+        return out;
+    }
+
+    // Closes it. (It has no command to read its list again; ending it is what
+    // Flato3D does too.) Only the one in `dir`. asAdmin: it was running as administrator.
+    bool Close(const std::wstring& dir, bool& asAdmin)
+    {
+        bool ok = true;
+        const std::wstring own = dir + L"\\" + kExe;
+        for (DWORD pid : Processes())
+        {
+            const HANDLE p = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (!p) { ok = false; continue; }
+            if (_wcsicmp(PathOf(p).c_str(), own.c_str()) == 0)
+            {
+                asAdmin = asAdmin || IsAdministrator(p);
+                if (!TerminateProcess(p, 0) || WaitForSingleObject(p, 10000) != WAIT_OBJECT_0) ok = false;
+            }
+            CloseHandle(p);
+        }
+        return ok;
+    }
+
+    bool Launch(const std::wstring& dir)
+    {
+        const std::wstring exe = dir + L"\\" + kExe;
+        SHELLEXECUTEINFOW sei{ sizeof(sei) };
+        sei.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+        sei.lpVerb = L"open"; sei.lpFile = exe.c_str(); sei.lpDirectory = dir.c_str(); sei.nShow = SW_SHOWNORMAL;
+        return ShellExecuteExW(&sei) != 0;
+    }
+
+    // The change itself, as administrator.
+    int Apply(const std::string& entry, bool on)
+    {
+        if (!AstraList::ValidEntry(entry)) return kBadCommand;
+        const std::wstring dir = Dir();
+        if (dir.empty()) return kNotHere;
+        const std::wstring list = dir + L"\\gamelist.json";
+        std::string text;
+        if (!ReadAll(list, text) || !AstraList::Readable(text)) return kNotAList;
+        // (Stereo Loom itself has to be side by side, whatever it was put down as.)
+        const size_t cut = entry.find('\\');
+        std::string type;
+        const bool there = AstraList::Find(text, entry, &type);
+        if (on && there && type != "1")
+        {
+            if (_stricmp(entry.c_str() + cut + 1, FileName(OwnExe()).c_str()) != 0) return kOtherType;
+            AstraList::Remove(text, entry);
+        }
+        const AstraList::Result r = on ? AstraList::Add(text, entry) : AstraList::Remove(text, entry);
+        if (r == AstraList::Result::NotAList) return kNotAList;
+        // (Closed first, so that it can't write the list over ours.)
+        const bool wasRunning = !Processes().empty();
+        bool wasAdmin = false;
+        int out = Close(dir, wasAdmin) ? 0 : kStillOpen;
+        if (r == AstraList::Result::Done)
+        {
+            CopyFileW(list.c_str(), (list + L".stereoloom-backup").c_str(), TRUE);   // (TRUE: only where there is none)
+            if (!WriteAll(list, text)) out |= kNotWritten;
+        }
+        // Started again with the rights it had. (As the user: this process can't do
+        // that, the one that asked can.)
+        if (!(out & kStillOpen) && (on || wasRunning) && !(wasAdmin && Launch(dir))) out |= kStartIt;
+        return out;
+    }
+}
+
+bool Installed() { return !Dir().empty(); }
+bool Running() { return !Processes().empty(); }
+
+std::wstring OwnExe()
+{
+    std::vector<wchar_t> p(32768);
+    const DWORD n = GetModuleFileNameW(nullptr, p.data(), (DWORD)p.size());
+    return std::wstring(p.data(), n);
+}
+
+std::wstring ExeOf(HWND window)
+{
+    DWORD pid = 0;
+    if (window) GetWindowThreadProcessId(window, &pid);
+    const HANDLE p = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+    if (!p) return std::wstring();
+    const std::wstring path = PathOf(p);
+    CloseHandle(p);
+    return path;
+}
+
+std::string FileName(const std::wstring& exe)
+{
+    const size_t cut = exe.find_last_of(L'\\');
+    std::string o;
+    for (wchar_t c : cut == std::wstring::npos ? exe : exe.substr(cut + 1)) o += c < 0x80 ? (char)c : '?';
+    return o;
+}
+
+Listing ListingOf(const std::wstring& exe)
+{
+    const std::wstring dir = Dir();
+    std::string text, entry, why, type;
+    if (dir.empty() || !ReadAll(dir + L"\\gamelist.json", text) || !AstraList::Readable(text)) return Listing::NoList;
+    if (!EntryOf(exe, entry, why) || !AstraList::Find(text, entry, &type)) return Listing::NotListed;
+    return type == "1" ? Listing::SideBySide : Listing::Other;
+}
+
+bool Start(std::string& msg)
+{
+    const std::wstring dir = Dir();
+    if (dir.empty()) { msg = "AstraDepth3D is not installed on this PC. It is on abxylute's download page for the 3D One."; return false; }
+    if (Running()) { msg = "AstraDepth3D is running."; return true; }
+    const bool ok = Launch(dir);
+    msg = ok ? "AstraDepth3D is started." : "AstraDepth3D could not be started. Start it from the Start menu.";
+    Log("AstraDepth3D: %s", msg.c_str());
+    return ok;
+}
+
+bool SetListed(const std::wstring& exe, bool on, std::string& msg)
+{
+    const std::string name = FileName(exe);
+    std::string entry;
+    const std::wstring dir = Dir();
+    if (dir.empty()) { msg = "AstraDepth3D is not installed on this PC. It is on abxylute's download page for the 3D One."; return false; }
+    if (!EntryOf(exe, entry, msg)) return false;
+    const Listing before = ListingOf(exe);
+    if (before == Listing::NoList) { msg = "AstraDepth3D's list (gamelist.json) is missing, or in a form Stereo Loom does not know."; return false; }
+    const std::string listed = name + " is on AstraDepth3D's list as side by side. Press Ctrl+Up (or the 3D button) for its 3D.";
+    const std::string notListed = name + " is off AstraDepth3D's list.";
+    if (!on && before == Listing::NotListed) { msg = notListed; return true; }
+    if (on && before == Listing::SideBySide)   // (as wanted already: only running is needed)
+    {
+        const bool ok = Start(msg);
+        if (ok) msg = listed;
+        return ok;
+    }
+    const std::string kept = "AstraDepth3D's list already has " + name + " as something other than side by side; it was left as it is.";
+    if (on && before == Listing::Other && _wcsicmp(exe.c_str(), OwnExe().c_str()) != 0) { msg = kept; return false; }
+
+    DWORD code = 0;
+    if (IsAdministrator(GetCurrentProcess())) code = (DWORD)Apply(entry, on);
+    else
+    {
+        const std::wstring self = OwnExe();
+        const std::wstring args = std::wstring(L"--astradepth ") + (on ? L"add" : L"remove") + L" \"" + std::wstring(entry.begin(), entry.end()) + L"\"";
+        SHELLEXECUTEINFOW sei{ sizeof(sei) };
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+        sei.lpVerb = L"runas"; sei.lpFile = self.c_str(); sei.lpParameters = args.c_str(); sei.nShow = SW_HIDE;
+        if (!ShellExecuteExW(&sei) || !sei.hProcess)
+        {
+            msg = GetLastError() == ERROR_CANCELLED ? "Administrator approval was cancelled; nothing was changed." : "Could not start the administrator step.";
+            Log("AstraDepth3D: %s", msg.c_str());
+            return false;
+        }
+        const bool ended = WaitForSingleObject(sei.hProcess, 60000) == WAIT_OBJECT_0;
+        if (!ended || !GetExitCodeProcess(sei.hProcess, &code)) code = kNotWritten;
+        CloseHandle(sei.hProcess);
+    }
+    // (What the list says now is what counts.)
+    const Listing now = ListingOf(exe);
+    const bool done = on ? now == Listing::SideBySide : now == Listing::NotListed;
+    Log("AstraDepth3D: %s '%s': answer 0x%X, %s", on ? "add" : "remove", entry.c_str(), (unsigned)code, done ? "done" : "NOT done");
+    if (code & kStartIt) Launch(dir);
+    if (!done)
+    {
+        switch (code & kResult)
+        {
+        case kOtherType: msg = kept; break;
+        case kNotAList:  msg = "AstraDepth3D's list (gamelist.json) is in a form Stereo Loom does not know; it was left as it is."; break;
+        default:         msg = "AstraDepth3D's list could not be changed."; break;
+        }
+        return false;
+    }
+    if (code & kStillOpen) msg = "AstraDepth3D's list is changed, but AstraDepth3D could not be closed. Close it and start it again.";
+    else msg = on ? listed : notListed;
+    return true;
+}
+
+bool FindDisplay(RECT& out)
+{
+    UINT32 np = 0, nm = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &np, &nm) != ERROR_SUCCESS || np == 0) return false;
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths(np);
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes(nm);
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, paths.data(), &nm, modes.data(), nullptr) != ERROR_SUCCESS) return false;
+    std::wstring dev;
+    int hits = 0;
+    for (UINT32 k = 0; k < np; ++k)
+    {
+        const DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY t = paths[k].targetInfo.outputTechnology;
+        if (t != DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL && t != DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED &&
+            t != DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED && t != DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS) continue;
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME sn{};
+        sn.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME; sn.header.size = sizeof(sn);
+        sn.header.adapterId = paths[k].sourceInfo.adapterId; sn.header.id = paths[k].sourceInfo.id;
+        if (DisplayConfigGetDeviceInfo(&sn.header) != ERROR_SUCCESS) continue;
+        dev = sn.viewGdiDeviceName;
+        ++hits;
+    }
+    DEVMODEW dm{}; dm.dmSize = sizeof(dm);
+    if (hits != 1 || !EnumDisplaySettingsExW(dev.c_str(), ENUM_CURRENT_SETTINGS, &dm, 0)) return false;
+    // (Windows' own rectangle for it, from a point inside.)
+    const POINT mid{ dm.dmPosition.x + (LONG)dm.dmPelsWidth / 2, dm.dmPosition.y + (LONG)dm.dmPelsHeight / 2 };
+    MONITORINFO mi{ sizeof(mi) };
+    const HMONITOR m = MonitorFromPoint(mid, MONITOR_DEFAULTTONULL);
+    if (!m || !GetMonitorInfoW(m, &mi)) return false;
+    out = mi.rcMonitor;
+    return true;
+}
+
+int RunElevatedPart(const char* cmdLine)
+{
+    if (!cmdLine || strncmp(cmdLine, "--astradepth ", 13) != 0) return -1;
+    std::string rest = cmdLine + 13;
+    bool on = false;
+    if (rest.compare(0, 5, "add \"") == 0) { on = true; rest.erase(0, 5); }
+    else if (rest.compare(0, 8, "remove \"") == 0) rest.erase(0, 8);
+    else return kBadCommand;
+    const size_t end = rest.find('"');
+    if (end == std::string::npos || rest.find_first_not_of(" \t", end + 1) != std::string::npos) return kBadCommand;
+    return Apply(rest.substr(0, end), on);
+}
+}
