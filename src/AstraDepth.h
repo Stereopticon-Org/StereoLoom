@@ -66,7 +66,18 @@ namespace srw::AstraDepth
     // The PC's own built-in screen, as Windows has it now. False: none, or more than one.
     bool FindDisplay(RECT& out);
 
+    // Keeps AstraDepth3D's eye tracking light out of sight: the small green or orange mark
+    // at the top of the screen while its 3D is on ("too close", "too far"). It has no
+    // setting for it, but it is a window of its own, made anew each time the 3D goes on,
+    // so it is hidden as it comes up. AstraDepth3D runs as administrator, and Windows
+    // lets only another administrator's program hide its windows: so Stereo Loom runs
+    // itself once more as that (Windows asks the user), to do this alone until it is
+    // turned off or Stereo Loom ends. Waits for the answer: not for the window's own
+    // thread. False, with why in msg: it is not hidden.
+    bool HideLight(bool hide, std::string& msg);
+
     // The administrator run's side: StereoLoom.exe --astradepth add|remove "<folder>\<program>.exe" ...
+    // or --astradepth nolight <the asking Stereo Loom's process>.
     // Returns the process's exit code; -1 when the command line is not this.
     int RunElevatedPart(const char* cmdLine);
 }

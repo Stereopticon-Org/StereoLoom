@@ -119,7 +119,9 @@ the stereo format, Gaussian Splats) works the same whichever is chosen.
 
   The handheld's **3D switch** (or Ctrl+Up) turns both off and on again. The 3D goes
   off while Stereo Loom's panel or another window is in front, and comes back
-  after. AstraDepth3D looks at the picture when the 3D goes on, to tell side by side
+  after. **Hide Eye Tracking Light** takes away AstraDepth3D's green or orange mark
+  at the top of the screen (Windows asks for administrator approval, and again each
+  time Stereo Loom starts). AstraDepth3D looks at the picture when the 3D goes on, to tell side by side
   from flat; if it gets that wrong (on a dark or loading screen, say), turn on
   **Force Side by Side** under the setting: it puts Stereo Loom on AstraDepth3D's own
   list of side by side programs (`gamelist.json`, backed up first) and restarts

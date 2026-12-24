@@ -430,6 +430,8 @@ namespace srw::Settings
         if (on) WriteDword(kSettingsKey, name.c_str(), 1);
         else    RegDeleteKeyValueW(HKEY_CURRENT_USER, kSettingsKey, name.c_str());
     }
+    bool ReadAstraHideLight() { return ReadDword(kSettingsKey, L"AstraHideLight", 0) != 0; }
+    void WriteAstraHideLight(bool on) { WriteDword(kSettingsKey, L"AstraHideLight", on ? 1u : 0u); }
     bool ReadGetBetas() { return ReadDword(kSettingsKey, L"GetBetas", 0) != 0; }
     void WriteGetBetas(bool on) { WriteDword(kSettingsKey, L"GetBetas", on ? 1 : 0); }
     bool ReadOutputSwapEyes(){ return ReadDword(kSettingsKey, L"OutputSwapEyes", 0) != 0; }

@@ -7258,11 +7258,13 @@ namespace
         const bool on = state == Weave::On;
         if (!AstraOutput(app))
         {
+            if (app.astraUsed) PostMessageW(app.hwnd, WM_APP_ASTRA, 3, 0);   // (its light is its own again)
             if (app.astraUsed && on) AstraLink::Switch(false);   // (sent before the link is let go, next time round)
             else AstraLink::Want(false);
             app.astraUsed = app.astraWeaving = app.astraWasOn = app.astraAsk = app.astraPaused = false;
             return;
         }
+        if (!app.astraUsed && Settings::ReadAstraHideLight()) PostMessageW(app.hwnd, WM_APP_ASTRA, 3, 0);
         app.astraUsed = true;
         AstraLink::Want(true);
         const ULONGLONG now = GetTickCount64();
@@ -9300,13 +9302,24 @@ namespace
         {
             // (Off the window's thread: Windows asks for administrator approval, and AstraDepth3D is closed and started.)
             static std::atomic<bool> s_busy{ false };
-            if (!app || s_busy.exchange(true)) return 0;
             const UINT what = (UINT)wParam;
-            std::thread([hwnd, what]() {
+            if (!app) return 0;
+            if (s_busy.exchange(true))
+            {
+                if (what == 3) std::thread([hwnd] { Sleep(1000); PostMessageW(hwnd, WM_APP_ASTRA, 3, 0); }).detach();   // (as the setting says then)
+                return 0;
+            }
+            const bool hide = Settings::ReadAstraHideLight() && AstraOutput(*app);
+            std::thread([hwnd, what, hide]() {
                 using AstraDepth::Listing;
                 std::string msg;
                 bool ok = false;
                 if (what == 1) ok = AstraDepth::Start(msg);
+                else if (what == 3)
+                {
+                    ok = AstraDepth::HideLight(hide, msg);
+                    if (!ok) Settings::WriteAstraHideLight(false);   // (not asked for again at every start)
+                }
                 else if (what == 0)
                 {
                     // (What was not there before is kept in the settings: only that is ever taken off again.)
@@ -9321,6 +9334,7 @@ namespace
                     ok = AstraDepth::SetListed(exes, false, msg);
                     if (ok) for (const std::wstring& e : exes) Settings::WriteAstraAdded(e, false);
                 }
+                if (msg.empty()) { s_busy = false; return; }   // (nothing to tell)
                 NOTIFYICONDATAA nid{ sizeof(nid) };
                 nid.hWnd = hwnd; nid.uID = 1; nid.uFlags = NIF_INFO; nid.dwInfoFlags = ok ? NIIF_INFO : NIIF_WARNING;
                 _snprintf_s(nid.szInfoTitle, _TRUNCATE, "abxylute 3D One");

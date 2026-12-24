@@ -185,6 +185,9 @@ namespace srw::Settings
     // here, so to be taken off it from here. "AstraAdded <path>".
     std::vector<std::wstring> ReadAstraAdded();
     void WriteAstraAdded(const std::wstring& exe, bool on);
+    // ... and its eye tracking light hidden (AstraDepth::HideLight). AstraHideLight, off.
+    bool ReadAstraHideLight();
+    void WriteAstraHideLight(bool on);
     // Anaglyph output: the glasses' colours (0 red / cyan, 1 green / magenta, 2 amber /
     // blue) and how colour is kept (0 Optimised, 1 Colour, 2 Half Colour, 3 Grey).
     // OutputAnaColours, OutputAnaStyle.

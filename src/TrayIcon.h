@@ -66,7 +66,7 @@ namespace srw
 
     // Panel -> main: the abxylute 3D One's AstraDepth3D (AstraDepth.h). wParam: 0 put
     // Stereo Loom on its list, 1 start it, 2 take off its list what was put there from
-    // here.
+    // here, 3 its eye tracking light hidden or not, as the setting says.
     constexpr UINT WM_APP_ASTRA = WM_APP + 14;
 
     // Menu command IDs (also reused as WM_COMMAND ids from the popup menu).

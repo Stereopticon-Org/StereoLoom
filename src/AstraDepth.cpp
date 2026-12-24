@@ -6,7 +6,9 @@
 #include <shlobj.h>
 #include <tlhelp32.h>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <vector>
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -140,6 +142,69 @@ namespace
         sei.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
         sei.lpVerb = L"open"; sei.lpFile = exe.c_str(); sei.lpDirectory = dir.c_str(); sei.nShow = SW_SHOWNORMAL;
         return ShellExecuteExW(&sei) != 0;
+    }
+
+    // --- The eye tracking light (HideLight) ---
+    const wchar_t* const kLight = L"yl_3d_FaceTrackingNotification";   // (the window's title)
+    std::vector<HWND>    s_lights;   // (the ones hidden; the watching thread's own)
+
+    bool IsLight(HWND h)
+    {
+        wchar_t title[64] = {};
+        if (!GetWindowTextW(h, title, 64) || wcscmp(title, kLight) != 0) return false;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        const HANDLE p = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+        const std::wstring path = p ? PathOf(p) : std::wstring();
+        if (p) CloseHandle(p);
+        const size_t cut = path.find_last_of(L'\\');
+        return cut != std::wstring::npos && _wcsicmp(path.c_str() + cut + 1, kExe) == 0;
+    }
+    void PutOut(HWND h)
+    {
+        if (!IsWindowVisible(h) || !IsLight(h)) return;
+        if (!ShowWindowAsync(h, SW_HIDE) && GetLastError() == ERROR_ACCESS_DENIED) return;
+        for (HWND had : s_lights) if (had == h) return;
+        s_lights.push_back(h);
+        Log("AstraDepth3D: its eye tracking light hidden");
+    }
+    void CALLBACK OnShow(HWINEVENTHOOK, DWORD, HWND h, LONG object, LONG, DWORD, DWORD)
+    {
+        if (h && object == OBJID_WINDOW) PutOut(h);
+    }
+    // Hides it whenever it comes up, until one of these is signalled; then it is shown again.
+    void Watch(const HANDLE* until, DWORD n)
+    {
+        const HWINEVENTHOOK hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, OnShow, 0, 0, WINEVENT_OUTOFCONTEXT);
+        for (;;)
+        {
+            // (Now and then without being told, too: the one that is up already, or one missed.)
+            for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, nullptr, kLight)) != nullptr;) PutOut(h);
+            const DWORD w = MsgWaitForMultipleObjects(n, until, FALSE, 1000, QS_ALLINPUT);
+            if (w < WAIT_OBJECT_0 + n || w == WAIT_FAILED) break;
+            MSG m;
+            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+        }
+        if (hook) UnhookWinEvent(hook);
+        for (HWND h : s_lights) if (IsWindow(h) && IsLight(h)) ShowWindowAsync(h, SW_SHOWNOACTIVATE);
+        s_lights.clear();
+    }
+    std::wstring StopName(DWORD pid) { return L"Local\\StereoLoomAstraLight" + std::to_wstring(pid); }
+
+    // The administrator run: for the Stereo Loom that asked, and only for that.
+    int NoLight(DWORD asker)
+    {
+        const HANDLE p = asker ? OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, asker) : nullptr;
+        if (!p) return kBadCommand;
+        const HANDLE stop = _wcsicmp(PathOf(p).c_str(), OwnExe().c_str()) == 0 ? OpenEventW(SYNCHRONIZE, FALSE, StopName(asker).c_str()) : nullptr;
+        if (stop)
+        {
+            const HANDLE until[] = { stop, p };
+            Watch(until, 2);
+            CloseHandle(stop);
+        }
+        CloseHandle(p);
+        return stop ? kOk : kBadCommand;
     }
 
     // The change itself, as administrator.
@@ -287,6 +352,42 @@ bool SetListed(const std::vector<std::wstring>& exes, bool on, std::string& msg)
     return true;
 }
 
+bool HideLight(bool hide, std::string& msg)
+{
+    static std::mutex s_one;
+    static HANDLE s_stop = nullptr, s_run = nullptr;   // (s_run: the administrator run, or this one's own thread)
+    std::lock_guard<std::mutex> hold(s_one);
+    msg.clear();
+    if (s_run && WaitForSingleObject(s_run, 0) != WAIT_TIMEOUT) { CloseHandle(s_run); s_run = nullptr; }   // (ended by itself)
+    if (!hide)
+    {
+        if (s_run) { SetEvent(s_stop); WaitForSingleObject(s_run, 3000); CloseHandle(s_run); s_run = nullptr; }
+        return true;
+    }
+    if (s_run) return true;
+    if (!s_stop) s_stop = CreateEventW(nullptr, TRUE, FALSE, StopName(GetCurrentProcessId()).c_str());
+    if (!s_stop) { msg = "Could not start hiding the eye tracking light."; return false; }
+    ResetEvent(s_stop);
+    if (IsAdministrator(GetCurrentProcess()))
+    {
+        s_run = CreateThread(nullptr, 0, [](void* stop) -> DWORD { Watch(&stop, 1); return 0; }, s_stop, 0, nullptr);
+        return s_run != nullptr;
+    }
+    const std::wstring self = OwnExe(), line = L"--astradepth nolight " + std::to_wstring(GetCurrentProcessId());
+    SHELLEXECUTEINFOW sei{ sizeof(sei) };
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    sei.lpVerb = L"runas"; sei.lpFile = self.c_str(); sei.lpParameters = line.c_str(); sei.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&sei) || !sei.hProcess)
+    {
+        msg = GetLastError() == ERROR_CANCELLED ? "Administrator approval was cancelled: the eye tracking light stays." : "Could not start hiding the eye tracking light.";
+        Log("AstraDepth3D: %s", msg.c_str());
+        return false;
+    }
+    s_run = sei.hProcess;
+    Log("AstraDepth3D: its eye tracking light is kept hidden");
+    return true;
+}
+
 bool FindDisplay(RECT& out)
 {
     UINT32 np = 0, nm = 0;
@@ -323,6 +424,8 @@ int RunElevatedPart(const char* cmdLine)
 {
     if (!cmdLine || strncmp(cmdLine, "--astradepth ", 13) != 0) return -1;
     std::string rest = cmdLine + 13;
+    if (rest.compare(0, 8, "nolight ") == 0)
+        return rest.find_first_not_of("0123456789", 8) == std::string::npos ? NoLight((DWORD)strtoul(rest.c_str() + 8, nullptr, 10)) : kBadCommand;
     bool on = false;
     if (rest.compare(0, 4, "add ") == 0) { on = true; rest.erase(0, 4); }
     else if (rest.compare(0, 7, "remove ") == 0) rest.erase(0, 7);

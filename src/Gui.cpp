@@ -2636,6 +2636,23 @@ bool Gui::Render(GuiState& state)
                     ImGui::PopTextWrapPos();
                     if (s_aHere && !s_aRuns && ImGui::Button("Start AstraDepth3D", ImVec2(-FLT_MIN, 0)))
                         PostMessageA(m_mainHwnd, WM_APP_ASTRA, 1, 0);
+                    {
+                        static bool s_light = false; static ULONGLONG s_lightNext = 0;
+                        if (GetTickCount64() >= s_lightNext) { s_light = Settings::ReadAstraHideLight(); s_lightNext = GetTickCount64() + 500; }
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextUnformatted("Hide Eye Tracking Light");
+                        otip("The small green or orange mark AstraDepth3D shows at the top of the screen while the 3D is on, with \"too close\" "
+                             "and \"too far\". AstraDepth3D runs as administrator, so Windows asks for approval when this is turned on, and "
+                             "once each time Stereo Loom starts while it is on.");
+                        ImGui::SameLine();
+                        ImGui::SetCursorPosX(ImGui::GetWindowWidth() - RowToggleW() - ImGui::GetStyle().WindowPadding.x);
+                        if (ToggleSwitch("##astralight", s_light))
+                        {
+                            s_light = !s_light; s_lightNext = GetTickCount64() + 500;
+                            Settings::WriteAstraHideLight(s_light);
+                            PostMessageA(m_mainHwnd, WM_APP_ASTRA, 3, 0);
+                        }
+                    }
                     if (s_aSelf != Listing::NoList)
                     {
                         const bool on = s_aSelf == Listing::SideBySide, fixed = on && !s_aOurs;
