@@ -121,7 +121,11 @@ the stereo format, Gaussian Splats) works the same whichever is chosen.
   The handheld's **3D switch** (or Ctrl+Up) turns both off and on again. The 3D
   goes off while Stereo Loom's panel or another window is in front, and comes
   back after. The taskbar and the program's own menus (a right-click) are drawn in
-  both eyes over the picture, so they show whole and can be used as always.
+  both eyes over the picture, so they show whole and can be used as always. Start, and
+  anything else that Windows keeps above every program, turns the 3D off while it is open.
+  AstraDepth3D has shortcuts of its own on the controller while the 3D is on: right bumper
+  with the D-pad **left** for side by side (what Stereo Loom shows), **right** for AI 3D,
+  **up** and **down** for the depth of the AI 3D.
   **Hide Eye Tracking Light** takes away AstraDepth3D's green or
   orange mark at the top of the screen (Windows asks for administrator approval,
   and again each time Stereo Loom starts). AstraDepth3D looks at the picture
