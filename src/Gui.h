@@ -43,6 +43,7 @@ namespace srw
         char         sourceName[160] = "";   // what's being weaved (window title / "Monitor")
         HMONITOR     srMonitor      = nullptr; // the SR display's monitor ("This Display")
         bool         astraOutput    = false;   // the output is the abxylute 3D One's (AstraDepth3D)
+        int          astraShows     = -1;      // ... and what it shows: 0 the program in front, 1 a window picked, 2 the Looking Glass (-1: something else)
         int          astra3D        = 0;       // ... and its 3D: 0 not known, 1 off, 2 on (AstraLink::Weave)
         HMONITOR     captureMonitor = nullptr; // the monitor currently being captured
         bool         foreignDisplay = false;   // a picked (non-SR) display is the active source
@@ -177,6 +178,23 @@ namespace srw
         std::chrono::steady_clock::time_point m_lastFrame{};   // when the panel last drew
         static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
         static LRESULT WndProcImpl(HWND, UINT, WPARAM, LPARAM);
+
+        // A finger on the panel. As the mouse it could only press and drag: here a swipe up
+        // or down scrolls the list, a tap presses, and any other drag is the mouse's (the
+        // sliders, moving the panel). Which it is shows once it has moved a little, so
+        // nothing is pressed before.
+        enum class Touch { None, Waiting, Scrolling, Dragging, TapDown, TapUp };
+        bool OnTouch(UINT msg, WPARAM wParam, LPARAM lParam);   // true: dealt with
+        void TouchFrame();            // each frame, before ImGui's: what the finger does, given to it
+        POINT DragPos() const;        // where what drags the panel is: the finger or the mouse
+        Touch                    m_touch = Touch::None;
+        UINT32                   m_touchId = 0;
+        POINT                    m_touchStart{}, m_touchAt{};   // screen
+        float                    m_touchScroll = 0.0f;          // still to scroll, px
+        float                    m_fling = 0.0f;                // it goes on by itself after a swipe, px/ms
+        ULONGLONG                m_touchMs = 0, m_flingMs = 0;
+        RECT                     m_listRect{};                  // the scrolling list in the panel, client px
+        bool                     m_listScrolls = false, m_popupOpen = false, m_dragByTouch = false;
 
         HWND                     m_mainHwnd = nullptr;
         HWND                     m_hwnd     = nullptr;

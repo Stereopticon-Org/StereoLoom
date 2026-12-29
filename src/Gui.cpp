@@ -3,6 +3,7 @@
 #include "AcerSpatialLabs.h"
 #include "UpdateChecker.h"   // user-forced check from the About popup
 #include <algorithm>
+#include <cmath>
 #include "Settings.h"
 #include "SamsungHub.h"   // run-at-startup / start-in-tray persistence
 #include "SRWeaver.h"     // (Display Output: is the SR Platform here)
@@ -12,6 +13,7 @@
 #include "resource.h"   // IDI_TRAY (app icon)
 
 #include "imgui.h"
+#include "imgui_internal.h"   // (the window under a finger: Gui::TouchFrame)
 #include "backends/imgui_impl_win32.h"
 #include "backends/imgui_impl_dx11.h"
 
@@ -887,10 +889,12 @@ bool Gui::Render(GuiState& state)
 
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
+    TouchFrame();
     ImGui::NewFrame();
 
     auto post = [&](UINT id) { PostMessageA(m_mainHwnd, WM_COMMAND, MAKEWPARAM(id, 0), 0); };
     bool convChanged = false;
+    bool listShown = false;
 
     // Full-window panel.
     ImGui::SetNextWindowPos(ImVec2(0, 0));
@@ -1167,6 +1171,8 @@ bool Gui::Render(GuiState& state)
     {
         const float winW = ImGui::GetWindowSize().x;
         const char* disp = state.windowScoped ? state.sourceName
+                         : (state.astraShows == 2)                  ? "Looking Glass"
+                         : (state.astraShows == 0)                  ? "Fullscreen"
                          : (state.mode == OutputMode::Fullscreen)   ? "Fullscreen"
                          : (state.mode == OutputMode::LookingGlass) ? "Looking Glass"
                          : (state.sourceName[0] ? state.sourceName : "Window");
@@ -1342,6 +1348,12 @@ bool Gui::Render(GuiState& state)
                       ImGuiWindowFlags_NoBackground);   // no box/border around the options
     if (ImGui::GetScrollX() != 0.0f) ImGui::SetScrollX(0.0f);
     {
+        const ImVec2 at = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+        m_listRect = { (LONG)at.x, (LONG)at.y, (LONG)(at.x + size.x), (LONG)(at.y + size.y) };
+        m_listScrolls = ImGui::GetScrollMaxY() > 0.5f;
+        listShown = true;
+    }
+    {
         static bool s_said = false;
         if (!s_said && ImGui::GetScrollMaxX() > 0.5f) { s_said = true; Log("Gui: the panel's rows are %.0f px wider than the panel", ImGui::GetScrollMaxX()); }
     }
@@ -1354,7 +1366,9 @@ bool Gui::Render(GuiState& state)
             const float half = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
 
             // This Display → fullscreen passthrough weave of the SR display itself.
-            const bool monActive = (state.source == SourceKind::CaptureMonitor &&
+            // (abxylute 3D One: always a window's picture, whichever of the three it is.)
+            const bool monActive = state.astraShows >= 0 ? state.astraShows == 0 :
+                                   (state.source == SourceKind::CaptureMonitor &&
                                     !state.foreignDisplay && !state.windowScoped &&
                                     state.mode == OutputMode::Fullscreen);
             if (monActive) {
@@ -1368,23 +1382,21 @@ bool Gui::Render(GuiState& state)
 
             // Looking Glass → floating loupe of the monitor (drag/resize anywhere).
             ImGui::SameLine(0, gap);
-            const bool lgActive = (state.mode == OutputMode::LookingGlass);
+            const bool lgActive = (state.mode == OutputMode::LookingGlass) || state.astraShows == 2;
             if (lgActive) {
                 ImGui::PushStyleColor(ImGuiCol_Button,        g_accent);
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, g_accent);
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive,  g_accent);
                 ImGui::PushStyleColor(ImGuiCol_Text,          g_accentText);
             }
-            if (state.astraOutput) ImGui::BeginDisabled();   // (abxylute 3D One: its whole screen is one picture)
             if (ImGui::Button("Looking Glass", ImVec2(half, 0))) post(ID_TRAY_LOOKING_GLASS);
-            if (state.astraOutput) ImGui::EndDisabled();
             if (lgActive) ImGui::PopStyleColor(4);
 
             // Row 2: paired buttons-as-combos for "Other Displays" and "Window".
             // Using Button + popup instead of BeginCombo so we can centre the
             // text via ButtonTextAlign (ImGui combos always left-align preview).
             const bool dispActive = (state.source == SourceKind::CaptureMonitor && state.foreignDisplay);
-            const bool winActive  = (state.source == SourceKind::CaptureWindow) || state.windowScoped;
+            const bool winActive  = state.astraShows >= 0 ? state.astraShows == 1 : (state.source == SourceKind::CaptureWindow) || state.windowScoped;
 
             // Monitor list + friendly names: cached for 2 s. QueryDisplayConfig
             // (behind the friendly names) talks to the display driver and can
@@ -3486,9 +3498,12 @@ bool Gui::Render(GuiState& state)
     ImGui::EndChild();
     }   // end if (m_expanded)
 
+    if (!listShown) m_listScrolls = false;
+    m_popupOpen = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+
     // Drag the window from ANY empty space (not over a widget). Done manually with
     // SetWindowPos — NOT the OS move loop / SendMessage, which re-enters Render() and
-    // crashes. Absolute cursor tracking (GetCursorPos) avoids feedback as the window
+    // crashes. Absolute cursor tracking (DragPos) avoids feedback as the window
     // moves under the pointer. Children are included so empty options space drags too.
     {
         ImGuiIO& io = ImGui::GetIO();
@@ -3496,14 +3511,15 @@ bool Gui::Render(GuiState& state)
                                !ImGui::IsAnyItemHovered() && !ImGui::IsAnyItemActive();
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && overEmpty && !IsZoomed(m_hwnd))
         {
-            POINT c{}; GetCursorPos(&c);
+            const POINT c = DragPos();
             RECT wr{};  GetWindowRect(m_hwnd, &wr);
             m_dragCur0 = c; m_dragWin0 = { wr.left, wr.top };
+            m_dragByTouch = m_touch != Touch::None;
             m_draggingBg = true;
         }
         if (m_draggingBg && io.MouseDown[ImGuiMouseButton_Left])
         {
-            POINT c{}; GetCursorPos(&c);
+            const POINT c = DragPos();
             SetWindowPos(m_hwnd, nullptr,
                          m_dragWin0.x + (c.x - m_dragCur0.x),
                          m_dragWin0.y + (c.y - m_dragCur0.y),
@@ -3604,8 +3620,104 @@ LRESULT CALLBACK Gui::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     return r;
 }
 
+POINT Gui::DragPos() const
+{
+    if (m_draggingBg ? m_dragByTouch : m_touch != Touch::None) return m_touchAt;
+    POINT c{};
+    GetCursorPos(&c);
+    return c;
+}
+
+bool Gui::OnTouch(UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    const UINT32 id = GET_POINTERID_WPARAM(wParam);
+    POINTER_INPUT_TYPE type = PT_POINTER;
+    if (!GetPointerType(id, &type) || type != PT_TOUCH) return false;   // (a pen or the mouse: as ever)
+    const POINT pt{ (short)LOWORD(lParam), (short)HIWORD(lParam) };
+    const ULONGLONG now = GetTickCount64();
+    if (msg == WM_POINTERDOWN)
+    {
+        if (m_touchId) return true;   // (a second finger does nothing)
+        m_touchId = id;
+        m_touchStart = m_touchAt = pt;
+        m_touchMs = now;
+        m_touchScroll = m_fling = 0.0f;   // (a finger put down stops the list)
+        POINT c = pt;
+        ScreenToClient(m_hwnd, &c);
+        // (Where nothing scrolls there is nothing to wait for.)
+        m_touch = m_popupOpen || (m_listScrolls && PtInRect(&m_listRect, c)) ? Touch::Waiting : Touch::Dragging;
+        return true;
+    }
+    if (id != m_touchId) return true;
+    const LONG dy = pt.y - m_touchAt.y;
+    if (msg == WM_POINTERUPDATE)
+    {
+        if (m_touch == Touch::Waiting)
+        {
+            const LONG mx = abs(pt.x - m_touchStart.x), my = abs(pt.y - m_touchStart.y);
+            if ((std::max)(mx, my) <= (LONG)(8 * m_dpiScale)) return true;
+            m_touch = my >= mx ? Touch::Scrolling : Touch::Dragging;
+        }
+        if (m_touch == Touch::Scrolling)
+        {
+            const float ms = (float)(std::max)(1ull, now - m_touchMs);
+            m_touchScroll += (float)dy;
+            m_fling = m_fling * 0.5f + (float)dy / ms * 0.5f;
+        }
+        m_touchAt = pt;
+        m_touchMs = now;
+        return true;
+    }
+    // Lifted (WM_POINTERUP), or taken away by Windows.
+    if (m_touch == Touch::Waiting) m_touch = msg == WM_POINTERUP ? Touch::TapDown : Touch::None;
+    else
+    {
+        if (m_touch != Touch::Scrolling || msg != WM_POINTERUP || now - m_touchMs > 80) m_fling = 0.0f;   // (held still before it was lifted)
+        m_flingMs = now;
+        m_touch = m_touch == Touch::Dragging ? Touch::TapUp : Touch::None;
+    }
+    m_touchId = 0;
+    return true;
+}
+
+void Gui::TouchFrame()
+{
+    ImGuiIO& io = ImGui::GetIO();
+    const ULONGLONG now = GetTickCount64();
+    if (m_touch == Touch::None && m_fling != 0.0f)
+    {
+        const float ms = (float)(now - m_flingMs);
+        m_touchScroll += m_fling * ms;
+        m_fling *= std::exp(-ms / 325.0f);
+        if (std::fabs(m_fling) < 0.03f) m_fling = 0.0f;
+        m_flingMs = now;
+    }
+    if (m_touch == Touch::None && m_touchScroll == 0.0f) return;
+    // (After the Win32 back end's own, which gives where the mouse is.)
+    POINT c = m_touch == Touch::Dragging || m_touch == Touch::TapUp ? m_touchAt : m_touchStart;
+    ScreenToClient(m_hwnd, &c);
+    io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+    io.AddMousePosEvent((float)c.x, (float)c.y);
+    if (m_touchScroll != 0.0f)
+    {
+        // As the wheel, so that it scrolls whichever list is under the finger, an open one too: a
+        // step of it is so many pixels (ImGui::UpdateMouseWheel).
+        const ImGuiWindow* w = ImGui::GetCurrentContext()->HoveredWindow;
+        while (w && w->ScrollMax.y <= 0.0f && (w->Flags & ImGuiWindowFlags_ChildWindow) && w->ParentWindow) w = w->ParentWindow;
+        const float high = w ? w->InnerRect.GetHeight() : (float)(m_listRect.bottom - m_listRect.top);
+        const float step = std::floor((std::min)(5.0f * ImGui::GetFontSize(), high * 0.67f));
+        if (step >= 1.0f) io.AddMouseWheelEvent(0.0f, m_touchScroll / step);
+        m_touchScroll = 0.0f;
+    }
+    if (m_touch == Touch::Dragging || m_touch == Touch::TapDown) io.AddMouseButtonEvent(0, true);
+    if (m_touch == Touch::TapDown) m_touch = Touch::TapUp;
+    else if (m_touch == Touch::TapUp) { io.AddMouseButtonEvent(0, false); m_touch = Touch::None; }
+}
+
 LRESULT Gui::WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
+    if ((msg == WM_POINTERDOWN || msg == WM_POINTERUPDATE || msg == WM_POINTERUP || msg == WM_POINTERCAPTURECHANGED) &&
+        g_gui && g_gui->OnTouch(msg, wParam, lParam)) return 0;
     // No typing into the panel: keys and characters don't reach ImGui (it
     // would otherwise turn Ctrl+click on a slider into a text box, etc.).
     // Stereo Loom's shortcuts are global hotkeys, handled elsewhere; Windows'

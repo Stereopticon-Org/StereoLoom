@@ -135,9 +135,12 @@ the stereo format, Gaussian Splats) works the same whichever is chosen.
   Side** under the setting: it puts Stereo Loom on AstraDepth3D's own list of
   side by side programs (`gamelist.json`, backed up first) and restarts
   AstraDepth3D, and Windows asks for administrator approval. On this output
-  Stereo Loom shows the program in front rather than the screen, and Looking
-  Glass and finding 3D pictures on a web page are not available: the whole
-  screen is one picture. Where AstraDepth3D is not found, it is plain
+  **Fullscreen** shows the program in front rather than the screen. **Window** shows the
+  window picked in 3D where it is, and **Looking Glass** what is under a frame that can be
+  dragged and sized, with the rest of the desktop flat round it and in use as always (at
+  half its sharpness sideways, as everything on this display's 3D is). Finding 3D pictures
+  on a web page by itself is not available: put the Looking Glass over one.
+  Where AstraDepth3D is not found, it is plain
   **Side-by-Side** (Half) instead.
 - **Anaglyph**: red / cyan, green / magenta or amber / blue glasses, on any
   display. Optimised (Dubois' matrices, least ghosting with red / cyan), Colour,
