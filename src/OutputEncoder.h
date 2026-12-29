@@ -36,6 +36,10 @@ namespace srw
         // The abxylute 3D One: the part of the screen the picture is for (a window's place on
         // it), its corner and size as shares of the screen's; black round it. 0 0 1 1: all.
         void SetPicturePlace(float x, float y, float w, float h) { m_place[0] = x; m_place[1] = y; m_place[2] = w; m_place[3] = h; }
+        // The abxylute 3D One: the left eye in both halves, with a pattern too faint to be
+        // seen: two halves plainly alike, for as long as AstraDepth3D looks whether the
+        // picture is side by side (main.cpp, UpdateAstra3D).
+        void SetSameEyes(bool on) { m_same = on; }
         // Black instead of the picture (while a display switches mode).
         void SetBlack(bool on) { m_black = on; }
         int EyeWidth() const { return m_eyeW; }
@@ -66,6 +70,7 @@ namespace srw
         bool                      m_black = false, m_field = false;
         int                       m_mode = 0;
         float                     m_place[4] = { 0, 0, 1, 1 };
+        bool                      m_same = false;
         float                     m_cbData[40] = {};
     };
 }

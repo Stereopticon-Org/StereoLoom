@@ -60,8 +60,18 @@ float4 PSMain(V i) : SV_Target
     if (mode == 1)
     {
         const float2 e = (float2(frac(i.uv.x * 2), i.uv.y) - fit.zw) * fit.xy;
-        if (any(e < 0) || any(e > 1)) return float4(0, 0, 0, 1);   // (round a picture of another shape)
-        return float4(Eye(i.uv.x >= 0.5, e).rgb, 1);
+        const bool same = misc.w > 0.5;   // (SetSameEyes)
+        float3 c = any(e < 0) || any(e > 1) ? float3(0, 0, 0) : Eye(i.uv.x >= 0.5 && !same, e).rgb;   // (black round a picture of another shape)
+        if (same)
+        {
+            const float2 b = floor(float2(frac(i.uv.x * 2), i.uv.y) * float2(53, 33));
+            // (A few levels as the display counts them: the picture here is in linear light.)
+            const float n = (frac(sin(dot(b, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * (10.0 / 255.0);
+            c = saturate(c);
+            c = saturate((c <= 0.0031308 ? c * 12.92 : 1.055 * pow(max(c, 1e-6), 1 / 2.4) - 0.055) + n);
+            c = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+        }
+        return float4(c, 1);
     }
     if (mode == 2) return float4(Eye(i.uv.y >= 0.5, float2(i.uv.x, frac(i.uv.y * 2))).rgb, 1);
     if (mode == 6)
@@ -259,6 +269,7 @@ void OutputEncoder::Draw(int originX, int originY)
     const bool part = m_output == DisplayOutput::AstraDepth && m_place[2] > 0.0f && m_place[3] > 0.0f;
     m_cbData[36] = part ? 1.0f / m_place[2] : 1.0f; m_cbData[37] = part ? 1.0f / m_place[3] : 1.0f;
     m_cbData[38] = part ? m_place[0] : 0.0f;        m_cbData[39] = part ? m_place[1] : 0.0f;
+    if (m_mode == 1) m_cbData[35] = m_same && m_output == DisplayOutput::AstraDepth ? 1.0f : 0.0f;
     // (One eye a frame, for shutter glasses: the other eye each time it is drawn.)
     if (m_mode == 7) { m_cbData[35] = m_field ? 1.0f : 0.0f; m_field = !m_field; }
     m_ctx->UpdateSubresource(m_cb, 0, nullptr, m_cbData, 0, 0);

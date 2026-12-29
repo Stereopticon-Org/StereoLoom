@@ -5,6 +5,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -142,6 +143,25 @@ namespace
         sei.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
         sei.lpVerb = L"open"; sei.lpFile = exe.c_str(); sei.lpDirectory = dir.c_str(); sei.nShow = SW_SHOWNORMAL;
         return ShellExecuteExW(&sei) != 0;
+    }
+
+    // --- Its log (FollowLog) ---
+    std::wstring s_log;          // (the day's, when it was last looked at)
+    LONGLONG     s_logAt = 0;    // (read up to here)
+
+    std::wstring LogPath()
+    {
+        const std::wstring dir = Dir();
+        SYSTEMTIME t{};
+        GetLocalTime(&t);
+        wchar_t name[64];
+        swprintf(name, 64, L"\\logs\\Interwave-%04d-%02d-%02d.log", t.wYear, t.wMonth, t.wDay);
+        return dir.empty() ? dir : dir + name;
+    }
+    HANDLE OpenLog(const std::wstring& path)   // (being written to all the while)
+    {
+        return path.empty() ? INVALID_HANDLE_VALUE
+                            : CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
     }
 
     // --- The eye tracking light (HideLight) ---
@@ -350,6 +370,47 @@ bool SetListed(const std::vector<std::wstring>& exes, bool on, std::string& msg)
     }
     msg = (code & kStillOpen) ? "AstraDepth3D's list is changed, but AstraDepth3D could not be closed. Close it and start it again." : said;
     return true;
+}
+
+bool FollowLog()
+{
+    s_log = LogPath();
+    s_logAt = 0;
+    const HANDLE f = OpenLog(s_log);
+    if (f == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND;   // (none yet today: all of it, then)
+    LARGE_INTEGER size{};
+    if (GetFileSizeEx(f, &size)) s_logAt = size.QuadPart;
+    CloseHandle(f);
+    return true;
+}
+
+Verdict Took()
+{
+    const std::wstring path = LogPath();
+    if (path != s_log) { s_log = path; s_logAt = 0; }   // (past midnight: a new one)
+    const HANDLE f = OpenLog(path);
+    if (f == INVALID_HANDLE_VALUE) return Verdict::NotYet;
+    LARGE_INTEGER size{};
+    std::string text;
+    if (GetFileSizeEx(f, &size))
+    {
+        if (size.QuadPart < s_logAt) s_logAt = 0;   // (begun again: it is put away at 10 MB)
+        LARGE_INTEGER from{};
+        from.QuadPart = (std::max)(s_logAt, size.QuadPart - 256 * 1024);
+        if (SetFilePointerEx(f, from, nullptr, FILE_BEGIN))
+        {
+            text.resize((size_t)(size.QuadPart - from.QuadPart));
+            DWORD got = 0;
+            if (text.empty() || !ReadFile(f, &text[0], (DWORD)text.size(), &got, nullptr)) got = 0;
+            text.resize(got);
+        }
+    }
+    CloseHandle(f);
+    static const char kLine[] = "check stereo format:";
+    const size_t at = text.rfind(kLine);
+    if (at == std::string::npos) return Verdict::NotYet;
+    const char* what = text.c_str() + at + sizeof(kLine) - 1;
+    return strncmp(what, "True", 4) == 0 ? Verdict::SideBySide : strncmp(what, "False", 5) == 0 ? Verdict::Flat : Verdict::NotYet;
 }
 
 bool HideLight(bool hide, std::string& msg)

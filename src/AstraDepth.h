@@ -18,7 +18,8 @@
 //     by gamelist.json, the list beside AstraDepth3D.exe ("type" 1 side by side, 2 made
 //     3D by AI; read when it starts), going by the program whose window is uppermost --
 //     Stereo Loom's own, on this output -- and by the look of the picture for one that
-//     is not on it. Ctrl+T turns it over. There is no other layout: not top and bottom.
+//     is not on it (what is in the two halves has to match). Ctrl+T turns it over.
+//     There is no other layout: not top and bottom. Which it was is in its log.
 // So nothing on that list has to be changed; the panel's Force Side by Side puts
 // Stereo Loom there, for when the look of it is not enough (SetListed).
 //
@@ -65,6 +66,13 @@ namespace srw::AstraDepth
 
     // The PC's own built-in screen, as Windows has it now. False: none, or more than one.
     bool FindDisplay(RECT& out);
+
+    // What AstraDepth3D took the picture for when its 3D went on, from its own log
+    // (logs\Interwave-<date>.log, "check stereo format:True"). FollowLog: from now on;
+    // false: the log can't be read. Took: the last it said since.
+    enum class Verdict { NotYet, SideBySide, Flat };
+    bool FollowLog();
+    Verdict Took();
 
     // Keeps AstraDepth3D's eye tracking light out of sight: the small green or orange mark
     // at the top of the screen while its 3D is on ("too close", "too far"). It has no

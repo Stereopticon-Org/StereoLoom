@@ -6,6 +6,9 @@
 #include "OutputEncoder.h"
 #include <d3d11.h>
 #include <cstdio>
+#include <cstdint>
+#include <algorithm>
+#include <vector>
 #include <cstring>
 
 using namespace srw;
@@ -88,6 +91,37 @@ int main()
     expect("3D One, maximised window: R to its bottom", 7, 5, 50, 50, 200);
     expect("3D One, maximised window: black below", 1, 6, 0, 0, 0);
     enc.SetPicturePlace(0, 0, 1, 1);
+    enc.SetSameEyes(true);   // (for AstraDepth3D's look: L twice, but for the faint pattern)
+    run(DisplayOutput::AstraDepth, 0, 0, false, 0, 0);
+    {
+        unsigned char a[4], b[4]; Px(rt, 1, 4, a); Px(rt, 5, 4, b);
+        const bool ok = abs(a[0] - 200) <= 7 && abs(a[1] - 50) <= 7 && abs(a[2] - 50) <= 7 && !memcmp(a, b, 3);
+        if (!ok) ++fails;
+        printf("%-44s L %d %d %d, R %d %d %d  %s\n", "3D One: the same eye in both halves", a[0], a[1], a[2], b[0], b[1], b[2], ok ? "ok" : "FAIL");
+    }
+    {
+        // (... and on a black picture, as the app draws it: into an sRGB view.)
+        D3D11_TEXTURE2D_DESC bd{}; bd.Width = bd.Height = 64; bd.MipLevels = bd.ArraySize = 1; bd.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
+        bd.SampleDesc.Count = 1; bd.BindFlags = D3D11_BIND_RENDER_TARGET;
+        ID3D11Texture2D* bt = nullptr; g_dev->CreateTexture2D(&bd, nullptr, &bt);
+        D3D11_RENDER_TARGET_VIEW_DESC rd{}; rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB; rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        ID3D11RenderTargetView* bv = nullptr; g_dev->CreateRenderTargetView(bt, &rd, &bv);
+        ID3D11ShaderResourceView* none = nullptr;   // (an input that is not there reads black)
+        D3D11_TEXTURE2D_DESC kd = bd; kd.Format = DXGI_FORMAT_R8G8B8A8_UNORM; kd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        std::vector<uint32_t> black(64 * 64, 0xFF000000u); D3D11_SUBRESOURCE_DATA ki{ black.data(), 64 * 4, 0 };
+        ID3D11Texture2D* kt = nullptr; g_dev->CreateTexture2D(&kd, &ki, &kt); g_dev->CreateShaderResourceView(kt, nullptr, &none);
+        enc.SetInput(none, 32, 64); enc.SetOptions(DisplayOutput::AstraDepth, 0, 0, false);
+        g_ctx->OMSetRenderTargets(1, &bv, nullptr);
+        D3D11_VIEWPORT vp{ 0, 0, 64, 64, 0, 1 }; g_ctx->RSSetViewports(1, &vp);
+        enc.Draw(0, 0);
+        int lo = 255, hi = 0; bool alike = true;
+        for (int y = 0; y < 64; y += 3) for (int x = 0; x < 32; ++x) { unsigned char a[4], b[4]; Px(bt, x, y, a); Px(bt, x + 32, y, b); lo = (std::min)(lo, (int)a[0]); hi = (std::max)(hi, (int)a[0]); alike = alike && !memcmp(a, b, 3); }
+        const bool ok = lo == 0 && hi >= 3 && hi <= 7 && alike;
+        if (!ok) ++fails;
+        printf("%-44s levels %d to %d, halves %s  %s\n", "3D One: the pattern on black", lo, hi, alike ? "alike" : "NOT alike", ok ? "ok" : "FAIL");
+        enc.SetInput(srv, 8, 8);
+    }
+    enc.SetSameEyes(false);
     run(DisplayOutput::TopAndBottom, 0, 0, false, 0, 0);
     expect("Top-and-Bottom: top is L", 4, 1, 200, 50, 50);
     expect("Top-and-Bottom: bottom is R", 4, 6, 50, 50, 200);

@@ -2603,7 +2603,7 @@ bool Gui::Render(GuiState& state)
                         ImGui::TextUnformatted("Force Side by Side");
                         otip(fixed ? "AstraDepth3D's list has Stereo Loom as side by side already, not put there by Stereo Loom."
                                    : "AstraDepth3D looks at the picture when the 3D goes on, to tell side by side from flat. Turn this on if it "
-                                     "gets that wrong (on a dark or still loading screen, say): it puts Stereo Loom on AstraDepth3D's own list "
+                                     "ever makes the 3D by AI instead: it puts Stereo Loom on AstraDepth3D's own list "
                                      "of side by side programs, and restarts AstraDepth3D. Windows asks for administrator approval. Turn it "
                                      "off to take it off again. Needed again if Stereo Loom is moved to another folder.");
                         ImGui::SameLine();

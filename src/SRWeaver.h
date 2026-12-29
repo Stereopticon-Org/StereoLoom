@@ -161,6 +161,7 @@ namespace srw
         void SetDepthLayout(bool depthLeft, bool blackNear) { m_depthLeft = depthLeft; m_blackNear = blackNear; }
         // The abxylute 3D One: the part of the screen the picture is for (OutputEncoder).
         void SetPicturePlace(float x, float y, float w, float h) { m_encoder.SetPicturePlace(x, y, w, h); }
+        void SetSameEyes(bool on) { m_encoder.SetSameEyes(on); }
         // The SR device came back (plugged in again, its service restarted): the
         // session wants starting again. Once per event.
         bool TakeReconnect();

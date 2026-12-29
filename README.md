@@ -118,19 +118,21 @@ the stereo format, Gaussian Splats) works the same whichever is chosen.
      Stereo Loom itself. The 3D comes on with it. Full screen is best: a program that
      is not stays where it is, with black round it.
 
-  The handheld's **3D switch** (or Ctrl+Up) turns both off and on again. The 3D goes
-  off while Stereo Loom's panel or another window is in front, and comes back
-  after. **Hide Eye Tracking Light** takes away AstraDepth3D's green or orange mark
-  at the top of the screen (Windows asks for administrator approval, and again each
-  time Stereo Loom starts). AstraDepth3D looks at the picture when the 3D goes on, to tell side by side
-  from flat; if it gets that wrong (on a dark or loading screen, say), turn on
-  **Force Side by Side** under the setting: it puts Stereo Loom on AstraDepth3D's own
-  list of side by side programs (`gamelist.json`, backed up first) and restarts
-  AstraDepth3D, and Windows asks for administrator approval. On this output Stereo
-  Loom shows the program in front rather than the screen, and Looking Glass and
-  finding 3D pictures on a web page are not available: the whole screen is one
-  picture. Where AstraDepth3D is not found, it is plain **Side-by-Side** (Half)
-  instead.
+  The handheld's **3D switch** (or Ctrl+Up) turns both off and on again. The 3D
+  goes off while Stereo Loom's panel or another window is in front, and comes
+  back after. **Hide Eye Tracking Light** takes away AstraDepth3D's green or
+  orange mark at the top of the screen (Windows asks for administrator approval,
+  and again each time Stereo Loom starts). AstraDepth3D looks at the picture
+  when the 3D goes on, to tell side by side from flat; Stereo Loom shows it the
+  same eye twice for that moment, so that it comes out side by side whatever is
+  shown. If the 3D is ever made by AI all the same, turn on **Force Side by
+  Side** under the setting: it puts Stereo Loom on AstraDepth3D's own list of
+  side by side programs (`gamelist.json`, backed up first) and restarts
+  AstraDepth3D, and Windows asks for administrator approval. On this output
+  Stereo Loom shows the program in front rather than the screen, and Looking
+  Glass and finding 3D pictures on a web page are not available: the whole
+  screen is one picture. Where AstraDepth3D is not found, it is plain
+  **Side-by-Side** (Half) instead.
 - **Anaglyph**: red / cyan, green / magenta or amber / blue glasses, on any
   display. Optimised (Dubois' matrices, least ghosting with red / cyan), Colour,
   Half Colour or Grey.

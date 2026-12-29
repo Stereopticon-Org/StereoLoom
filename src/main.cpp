@@ -1041,6 +1041,13 @@ namespace
         bool       astraAsk = false;        // its 3D is wanted, once the picture has been up a moment
         int        astraAsks = 0;           // ... asked for so many times
         ULONGLONG  astraAskAt = 0, astraOffAt = 0;
+        // (AstraDepth3D's look at the picture, side by side or flat, each time its 3D goes on.)
+        bool       astraSame = false;       // the same eye in both halves until it has looked
+        bool       astraSameShown = false;  // ... as told to the weaver
+        bool       astraLog = false;        // ... and its log tells what it took it for
+        int        astraLooks = 0;          // taken for flat so many times
+        ULONGLONG  astraSameUntil = 0;
+        bool       astraPrevOn = false;     // its 3D at the last look
         bool       astraAuto = false;       // the program shown was the one in front (UseFrontProgram), not one picked
         bool       astraPaused = false;     // put away by the handheld's 3D switch: comes back with it
         ULONGLONG  displayChangedAtMs = 0;
@@ -7347,6 +7354,11 @@ namespace
     // turned on. (The media viewer's stays: with only the desktop behind it there would
     // be nothing full screen for the switch to turn the 3D on for.)
     //
+    // What it looks at has to be seen for side by side whatever is shown: a program that is
+    // flat, or a dark loading screen, would be made 3D by AI from then on. So until it has
+    // looked, both halves have the same eye (OutputEncoder::SetSameEyes); its log tells
+    // when it has, and what it saw. (On its list as side by side it does not look at all.)
+    //
     // It also turns its 3D off by itself when a window comes over the picture (Stereo
     // Loom's panel, another program): asked for again when that is gone. The media
     // viewer's controls can't be read in 3D: the same, for as long as they show.
@@ -7360,14 +7372,20 @@ namespace
             if (app.astraUsed) PostMessageW(app.hwnd, WM_APP_ASTRA, 3, 0);   // (its light is its own again)
             if (app.astraUsed && on) AstraLink::Switch(false);   // (sent before the link is let go, next time round)
             else AstraLink::Want(false);
-            app.astraUsed = app.astraWeaving = app.astraWasOn = app.astraAsk = app.astraPaused = false;
+            app.astraUsed = app.astraWeaving = app.astraWasOn = app.astraAsk = app.astraPaused = app.astraSame = app.astraPrevOn = false;
             return;
         }
         if (!app.astraUsed && Settings::ReadAstraHideLight()) PostMessageW(app.hwnd, WM_APP_ASTRA, 3, 0);
         app.astraUsed = true;
         AstraLink::Want(true);
         const ULONGLONG now = GetTickCount64();
-        auto ask = [&] { app.astraAsk = true; app.astraAsks = 0; app.astraAskAt = now + 500; app.astraOffAt = 0; };
+        auto ask = [&] {
+            if (!app.astraAsk) app.astraSame = AstraDepth::ListingOf(AstraDepth::OwnExe()) != AstraDepth::Listing::SideBySide;
+            app.astraAsk = true; app.astraAsks = 0; app.astraAskAt = now + 500; app.astraOffAt = 0; app.astraLooks = 0;
+        };
+        auto send = [&] { app.astraLog = app.astraSame && AstraDepth::FollowLog(); AstraLink::Switch(true); };
+        const bool cameOn = on && !app.astraPrevOn;
+        app.astraPrevOn = on;
 
         if (app.weavingEnabled != app.astraWeaving)   // (turned on or off here)
         {
@@ -7375,7 +7393,7 @@ namespace
             app.astraWasOn = false;
             app.astraOffAt = 0;
             if (app.weavingEnabled) { app.astraPaused = false; ask(); }
-            else { app.astraAsk = false; if (on && !app.astraPaused) AstraLink::Switch(false); }
+            else { app.astraAsk = app.astraSame = false; if (on && !app.astraPaused) AstraLink::Switch(false); }
         }
         if (state == Weave::Unknown) return;
         if (!app.weavingEnabled)
@@ -7403,20 +7421,42 @@ namespace
             ask();
             return;
         }
-        // (The taskbar has just been put away behind the picture: see UpdateAstraTaskbar.)
-        if (lookAgain && !app.astraAsk) ask();
+        // (The taskbar has just been put away behind the picture: see UpdateAstraTaskbar. Or its
+        // 3D was turned on without being asked from here: what it saw then was the picture itself.)
+        if ((lookAgain || cameOn) && !app.astraAsk) ask();
         if (app.astraAsk)
         {
-            if (app.astraAsks > 0 && on) { app.astraAsk = false; app.astraWasOn = true; }
+            if (app.astraAsks > 0 && on) { app.astraAsk = false; app.astraWasOn = true; app.astraSameUntil = now + (app.astraLog ? 8000 : 3000); }
             else if (now < app.astraAskAt) return;
-            else if (app.astraAsks < 3) { ++app.astraAsks; app.astraAskAt = now + 1500; AstraLink::Switch(true); }
+            else if (app.astraAsks < 3) { ++app.astraAsks; app.astraAskAt = now + 1500; send(); }
             else
             {
-                app.astraAsk = false;
+                app.astraAsk = app.astraSame = false;
                 Log("abxylute 3D One: AstraDepth3D did not turn its 3D on");
                 TrayNotice(app, "The 3D did not come on", "AstraDepth3D would not turn it on. Try the handheld's 3D switch, or make the video or game full screen first.", true);
             }
             return;
+        }
+        if (on && app.astraSame)
+        {
+            const AstraDepth::Verdict took = app.astraLog ? AstraDepth::Took() : AstraDepth::Verdict::NotYet;
+            if (took == AstraDepth::Verdict::SideBySide)
+            {
+                app.astraSame = false;
+                Log("abxylute 3D One: AstraDepth3D took the picture as side by side");
+            }
+            else if (took == AstraDepth::Verdict::Flat && ++app.astraLooks < 3)
+            {
+                Log("abxylute 3D One: AstraDepth3D took the picture for a flat one -- asked to look again");
+                app.astraSameUntil = now + 8000;
+                send();
+            }
+            else if (took == AstraDepth::Verdict::Flat || now > app.astraSameUntil)
+            {
+                app.astraSame = false;
+                Log("abxylute 3D One: %s", took == AstraDepth::Verdict::Flat ? "AstraDepth3D keeps taking the picture for a flat one (Force Side by Side settles it)"
+                                                                            : "AstraDepth3D's log does not say what it took the picture for");
+            }
         }
         // Gone off with the picture still in front: the 3D switch (or Ctrl+Up). Given a
         // moment, for whatever has come to the front to be seen there.
@@ -7424,12 +7464,23 @@ namespace
         else if (app.astraWasOn && !app.astraOffAt) app.astraOffAt = now;
         else if (app.astraWasOn && now - app.astraOffAt > 600)
         {
-            app.astraWasOn = false;
+            app.astraWasOn = app.astraSame = false;
             if (!WantsClickThrough(app)) return;
             Log("abxylute 3D One: turned off with the 3D switch");
             app.astraPaused = true;
             SetWeaving(app, false);
         }
+    }
+
+    // ... the same eye in both halves, told to the weaver.
+    void ApplyAstraSame(AppState& app)
+    {
+        const bool same = app.astraSame && AstraOutput(app) && app.weavingEnabled && app.mode != OutputMode::Windowed &&
+                          AstraLink::State() != AstraLink::Weave::Unknown;
+        if (same == app.astraSameShown) return;
+        app.astraSameShown = same;
+        app.weaver.SetSameEyes(same);
+        app.captureRebind = true;   // (drawn afresh, for a picture that stands still)
     }
 
     void RenderFrame(AppState& app)
@@ -10895,6 +10946,7 @@ static void LoopBody(AppState& app, bool frame, bool panel)
                 s_lastWeaveZCheckMs = nowMs;
                 UpdateAstraOrder(app);
                 UpdateAstra3D(app, UpdateAstraTaskbar(app));
+                ApplyAstraSame(app);
                 KeepWeaveAboveFullscreenApps(app);
             }
         }
