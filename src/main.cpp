@@ -1040,6 +1040,11 @@ namespace
         bool       astraWasOn = false;      // its 3D has been on with this picture up
         bool       astraAsk = false;        // its 3D is wanted, once the picture has been up a moment
         int        astraAsks = 0;           // ... asked for so many times
+        int        astraOffs = 0;           // ... turned off first so many times
+        bool       astraTargeted = false;   // it is tied to our picture's window (asked for over its interface): see UpdateAstraTaskbar
+        bool       astraByKeys = true;      // ... asked for with Ctrl+Up first
+        bool       astraNoKeys = false;     // Ctrl+Up did nothing the last time (until Stereo Loom is turned on again)
+        ULONGLONG  astraAskFrom = 0, astraFrontAt = 0;
         ULONGLONG  astraAskAt = 0, astraOffAt = 0;
         // (AstraDepth3D's look at the picture, side by side or flat, each time its 3D goes on.)
         bool       astraSame = false;       // the same eye in both halves until it has looked
@@ -3541,8 +3546,14 @@ namespace
         static bool s_astra = false;   // (asked once for each window in front)
         const HWND fg = GetForegroundWindow();
         if (!fg || fg == app.hwnd) return app.astraTop;
-        if (fg != s_fg) { s_fg = fg; s_astra = IsAstraDepthWindow(fg); }
-        if (s_astra) return app.astraTop;   // (its hotkeys and menus: as it was)
+        if (fg != s_fg)
+        {
+            char cls[64] = {};
+            GetClassNameA(fg, cls, sizeof(cls));
+            s_fg = fg;
+            s_astra = !strcmp(cls, "Shell_TrayWnd") || !strcmp(cls, "Shell_SecondaryTrayWnd") || IsAstraDepthWindow(fg);
+        }
+        if (s_astra) return app.astraTop;   // (its hotkeys and menus, or the taskbar touched: as it was)
         if (IsOwnProcessWindow(fg)) return app.astraTop = false;
         if (app.mode != OutputMode::WindowOverlay) return app.astraTop = true;
         DWORD pidFg = 0, pidSrc = 1;
@@ -3574,7 +3585,8 @@ namespace
         return false;
     }
 
-    // What AstraDepth3D has to find before it turns its 3D on: a window over all of the
+    // What AstraDepth3D has to find before it turns its 3D on over its interface (or by the
+    // handheld's switch; Ctrl+Up asks for nothing: AstraDepth::PressCtrlUp): a window over all of the
     // screen, and no taskbar in sight -- which it finds out by what is at the taskbar's
     // middle for the mouse. With a full-screen program both are so by themselves. With any
     // other, there are two plain windows of ours for it:
@@ -3614,6 +3626,7 @@ namespace
             // (Its title as the picture's: AstraDepth3D passes over see-through windows without one.)
             if (!s_stand && (s_stand = make(kPlain | WS_EX_TRANSPARENT, "Stereo Loom")) != nullptr) SetLayeredWindowAttributes(s_stand, 0, 0, LWA_ALPHA);
             const RECT& d = app.srDisplayRect;
+            if (s_stand && !IsWindowVisible(s_stand)) Log("abxylute 3D One: ready for the 3D switch");
             if (s_stand && (!IsWindowVisible(s_stand) || (bar && IsAbove(bar, s_stand))))
                 SetWindowPos(s_stand, HWND_TOPMOST, d.left, d.top, d.right - d.left, d.bottom - d.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
@@ -3623,7 +3636,8 @@ namespace
         const HWND top = picture ? app.hwnd : stand ? s_stand : nullptr;
         RECT b{};
         bool cover = top && bar && GetWindowRect(bar, &b) && b.right > b.left && b.bottom > b.top;
-        if (cover && picture && IsAbove(bar, top)) { RaiseForAstra(app); put = true; }
+        if (cover && picture && IsAbove(bar, top)) { RaiseForAstra(app); put = app.astraTargeted; }
+        cover = cover && (!picture || app.astraTargeted);
         if (cover)
         {
             // (Not over a full-screen program, which has the taskbar behind it already:
@@ -3646,6 +3660,130 @@ namespace
         }
         if (!cover && s_cover && IsWindowVisible(s_cover)) ShowWindow(s_cover, SW_HIDE);
         return put;
+    }
+
+    bool g_astraGlass = false;          // a picture is up that may need it, so looked at oftener
+    HWND g_astraGlassWnd = nullptr;
+
+    // The taskbar and menus in both eyes. The picture is the program's window alone; its
+    // menus and the taskbar are windows of their own, which would lie flat over the two
+    // halves, or be hidden. So they go below the picture, where the mouse still reaches
+    // them, and over it Windows draws each of them twice, live, at half the width in each
+    // half of the screen (DWM thumbnails, on one window that is only there where they
+    // are): woven, they are whole and in their place. One that can't be drawn so is left
+    // as it is, on top. (On the windows' thread.)
+    struct AstraPane { HWND of = nullptr; HTHUMBNAIL eye[2] = {}; RECT at{}; bool ok = false; };
+    void UpdateAstraGlass(AppState& app)
+    {
+        HWND& s_glass = g_astraGlassWnd;
+        static std::vector<AstraPane> s_panes;
+        static std::vector<RECT> s_shape;
+        static ULONGLONG s_next = 0;
+        const HWND src = app.mode == OutputMode::WindowOverlay ? app.sourceWindow : GetForegroundWindow();
+        const bool picture = AstraOutput(app) && app.weavingEnabled && app.astraTop && WantsClickThrough(app) && IsWindowVisible(app.hwnd) &&
+                             (app.mode == OutputMode::WindowOverlay || app.mode == OutputMode::Fullscreen) && src && IsWindow(src);
+        g_astraGlass = picture;
+        if (!picture && s_panes.empty() && !(s_glass && IsWindowVisible(s_glass))) return;
+        if (GetTickCount64() < s_next) return;
+        s_next = GetTickCount64() + 25;
+
+        // Upwards from the program's window: the windows of its own over it, and the taskbar.
+        std::vector<HWND> want;
+        const RECT d = app.srDisplayRect;
+        if (picture)
+        {
+            const HWND bar = SrTaskbar(SrMonitor(app));
+            DWORD pidSrc = 0;
+            GetWindowThreadProcessId(src, &pidSrc);
+            for (HWND h = GetWindow(src, GW_HWNDPREV); h && want.size() < 8; h = GetWindow(h, GW_HWNDPREV))
+            {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(h, &pid);
+                if ((h != bar && pid != pidSrc) || h == app.hwnd || h == s_glass) continue;
+                RECT w{}, x{};
+                if (!IsWindowVisible(h) || IsIconic(h) || IsCloaked(h) || !GetWindowRect(h, &w) || !IntersectRect(&x, &w, &d)) continue;
+                if (h != bar && (GetWindowLongPtr(h, GWL_EXSTYLE) & WS_EX_TRANSPARENT)) continue;   // (an overlay, not a menu)
+                want.push_back(h);
+            }
+        }
+        for (size_t i = s_panes.size(); i-- > 0;)
+            if (std::find(want.begin(), want.end(), s_panes[i].of) == want.end())
+            {
+                for (HTHUMBNAIL t : s_panes[i].eye) if (t) DwmUnregisterThumbnail(t);
+                s_panes.erase(s_panes.begin() + i);
+            }
+        if (!want.empty() && !s_glass)
+        {
+            WNDCLASSA wc{};
+            wc.lpfnWndProc = DefWindowProcA; wc.hInstance = GetModuleHandleA(nullptr); wc.lpszClassName = "SRLoomAstraGlass";
+            wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+            RegisterClassA(&wc);
+            s_glass = CreateWindowExA(WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, "", WS_POPUP,
+                                      d.left, d.top, d.right - d.left, d.bottom - d.top, nullptr, nullptr, wc.hInstance, nullptr);
+            if (!s_glass) { Log("abxylute 3D One: no window for the taskbar and menus (error %lu)", GetLastError()); g_astraGlass = false; s_next = GetTickCount64() + 5000; return; }
+            SetLayeredWindowAttributes(s_glass, 0, 255, LWA_ALPHA);
+        }
+        const int half = (d.right - d.left) / 2;
+        std::vector<RECT> shape;
+        bool raise = false;
+        for (HWND h : want)
+        {
+            auto it = std::find_if(s_panes.begin(), s_panes.end(), [h](const AstraPane& p) { return p.of == h; });
+            const bool fresh = it == s_panes.end();
+            if (fresh)
+            {
+                AstraPane p;
+                p.of = h;
+                const HRESULT a = DwmRegisterThumbnail(s_glass, h, &p.eye[0]), b = DwmRegisterThumbnail(s_glass, h, &p.eye[1]);
+                p.ok = SUCCEEDED(a) && SUCCEEDED(b);
+                char cls[64] = {};
+                GetClassNameA(h, cls, sizeof(cls));
+                static std::map<std::string, bool> s_said;   // (each kind of window once)
+                if (s_said.emplace(std::string(cls) + (p.ok ? "" : "-"), true).second)
+                    Log("abxylute 3D One: %s %s (0x%08X)", cls, p.ok ? "shown in both eyes" : "can't be shown in both eyes: left flat", (unsigned)(FAILED(a) ? a : b));
+                s_panes.push_back(p);
+                it = s_panes.end() - 1;
+            }
+            RECT w{}, x{};
+            SIZE size{};
+            if (!it->ok || !GetWindowRect(h, &w) || !IntersectRect(&x, &w, &d) ||
+                FAILED(DwmQueryThumbnailSourceSize(it->eye[0], &size)) || size.cx <= 0 || size.cy <= 0) continue;
+            const double kx = size.cx / (double)(w.right - w.left), ky = size.cy / (double)(w.bottom - w.top);
+            for (int e = 0; e < 2; ++e)
+            {
+                const RECT to{ e * half + (x.left - d.left) / 2, x.top - d.top, e * half + (x.right - d.left) / 2, x.bottom - d.top };
+                shape.push_back(to);
+                if (!fresh && EqualRect(&w, &it->at)) continue;
+                DWM_THUMBNAIL_PROPERTIES tp{};
+                tp.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY;
+                tp.rcDestination = to;
+                tp.rcSource = { (LONG)((x.left - w.left) * kx), (LONG)((x.top - w.top) * ky), (LONG)((x.right - w.left) * kx + 0.5), (LONG)((x.bottom - w.top) * ky + 0.5) };
+                tp.opacity = 255; tp.fVisible = TRUE; tp.fSourceClientAreaOnly = FALSE;
+                DwmUpdateThumbnailProperties(it->eye[e], &tp);
+            }
+            it->at = w;
+            raise = raise || IsAbove(h, app.hwnd);
+        }
+        if (!s_glass) return;
+        if (shape.empty())
+        {
+            if (IsWindowVisible(s_glass)) ShowWindow(s_glass, SW_HIDE);
+            s_shape.clear();
+            return;
+        }
+        if (shape.size() != s_shape.size() || memcmp(shape.data(), s_shape.data(), shape.size() * sizeof(RECT)) != 0)
+        {
+            HRGN all = CreateRectRgn(0, 0, 0, 0);
+            for (const RECT& q : shape) { HRGN one = CreateRectRgnIndirect(&q); CombineRgn(all, all, one, RGN_OR); DeleteObject(one); }
+            SetWindowRgn(s_glass, all, TRUE);   // (the region is Windows' from here)
+            s_shape = shape;
+        }
+        if (raise || !IsWindowVisible(s_glass) || !IsAbove(s_glass, app.hwnd))
+        {
+            RaiseForAstra(app);
+            const HWND astra = AstraWindow(app);
+            SetWindowPos(s_glass, astra ? astra : HWND_TOPMOST, d.left, d.top, d.right - d.left, d.bottom - d.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
     }
 
     // Put the weave back on top if a fullscreen app/game on the SR display
@@ -4244,6 +4382,7 @@ namespace
     void SetWeaving(AppState& app, bool enable)
     {
         app.weavingEnabled = enable;
+        if (!enable && g_astraGlassWnd) ShowWindowAsync(g_astraGlassWnd, SW_HIDE);   // (with the picture, not a moment after)
         // Bump process priority while weaving so Windows' scheduler is less likely
         // to deschedule the render loop mid-frame -- tighter frame pacing, fewer
         // hitches when other apps (browser tab, antivirus etc.) spike. Restore to
@@ -7359,9 +7498,27 @@ namespace
     // looked, both halves have the same eye (OutputEncoder::SetSameEyes); its log tells
     // when it has, and what it saw. (On its list as side by side it does not look at all.)
     //
-    // It also turns its 3D off by itself when a window comes over the picture (Stereo
-    // Loom's panel, another program): asked for again when that is gone. The media
-    // viewer's controls can't be read in 3D: the same, for as long as they show.
+    // It is turned on with its own Ctrl+Up, which ties it to no window (AstraDepth::
+    // PressCtrlUp) -- off first where it is on already -- and over its interface where the
+    // keys don't get through: then it goes off by itself when a window comes over the
+    // picture, a menu even, and is asked for again.
+    //
+    // Off while Stereo Loom's panel or another program is in front, and on again after. The
+    // media viewer's controls can't be read in 3D: the same, for as long as they show.
+    bool AstraMenuOver(AppState& app)   // a window of the program's own over its window, of the size that ends the 3D
+    {
+        DWORD pidSrc = 0;
+        if (app.mode != OutputMode::WindowOverlay || !GetWindowThreadProcessId(app.sourceWindow, &pidSrc)) return false;
+        for (HWND h = GetWindow(app.sourceWindow, GW_HWNDPREV); h; h = GetWindow(h, GW_HWNDPREV))
+        {
+            DWORD pid = 0;
+            RECT w{};
+            if (GetWindowThreadProcessId(h, &pid) && pid == pidSrc && IsWindowVisible(h) && !IsCloaked(h) && GetWindowRect(h, &w) &&
+                w.right - w.left > 80 && w.bottom - w.top > 80) return true;
+        }
+        return false;
+    }
+
     void UpdateAstra3D(AppState& app, bool lookAgain)
     {
         using AstraLink::Weave;
@@ -7380,10 +7537,11 @@ namespace
         AstraLink::Want(true);
         const ULONGLONG now = GetTickCount64();
         auto ask = [&] {
-            if (!app.astraAsk) app.astraSame = AstraDepth::ListingOf(AstraDepth::OwnExe()) != AstraDepth::Listing::SideBySide;
-            app.astraAsk = true; app.astraAsks = 0; app.astraAskAt = now + 500; app.astraOffAt = 0; app.astraLooks = 0;
+            // (Also where Stereo Loom is on its list of side by side programs: with Ctrl+Up it does not look there.)
+            if (!app.astraAsk) app.astraSame = true;
+            app.astraByKeys = !app.astraNoKeys;
+            app.astraAsk = true; app.astraAsks = app.astraOffs = 0; app.astraAskAt = now + 500; app.astraAskFrom = now; app.astraOffAt = 0; app.astraLooks = 0;
         };
-        auto send = [&] { app.astraLog = app.astraSame && AstraDepth::FollowLog(); AstraLink::Switch(true); };
         const bool cameOn = on && !app.astraPrevOn;
         app.astraPrevOn = on;
 
@@ -7392,7 +7550,7 @@ namespace
             app.astraWeaving = app.weavingEnabled;
             app.astraWasOn = false;
             app.astraOffAt = 0;
-            if (app.weavingEnabled) { app.astraPaused = false; ask(); }
+            if (app.weavingEnabled) { app.astraPaused = app.astraNoKeys = false; ask(); }
             else { app.astraAsk = app.astraSame = false; if (on && !app.astraPaused) AstraLink::Switch(false); }
         }
         if (state == Weave::Unknown) return;
@@ -7417,18 +7575,37 @@ namespace
         const bool front = !controls && (WantsClickThrough(app) ? AstraOnTop(app) : !fg || fg == app.hwnd || IsAstraDepthWindow(fg));
         if (!front)
         {
-            if (controls && on) AstraLink::Switch(false);
+            // (Not for something that is gone again in a moment.)
+            if (on && now - app.astraFrontAt > 400) AstraLink::Switch(false);
             ask();
             return;
         }
+        app.astraFrontAt = now;
         // (The taskbar has just been put away behind the picture: see UpdateAstraTaskbar. Or its
         // 3D was turned on without being asked from here: what it saw then was the picture itself.)
-        if ((lookAgain || cameOn) && !app.astraAsk) ask();
+        if (((lookAgain && !on) || cameOn) && !app.astraAsk) ask();
         if (app.astraAsk)
         {
-            if (app.astraAsks > 0 && on) { app.astraAsk = false; app.astraWasOn = true; app.astraSameUntil = now + (app.astraLog ? 8000 : 3000); }
+            const bool answered = app.astraAsks > 0 && on;
+            if (answered)
+            {
+                app.astraAsk = false; app.astraWasOn = true; app.astraSameUntil = now + (app.astraLog ? 8000 : 3000);
+                if (app.astraByKeys) app.astraNoKeys = app.astraTargeted;
+            }
             else if (now < app.astraAskAt) return;
-            else if (app.astraAsks < 3) { ++app.astraAsks; app.astraAskAt = now + 1500; send(); }
+            else if (on && app.astraOffs < 2) { ++app.astraOffs; app.astraAskAt = now + 300; AstraLink::Switch(false); }   // (on from elsewhere, or for another look)
+            else if (!on && app.astraByKeys && app.astraAsks < 2 && now - app.astraAskFrom < 8000)
+            {
+                app.astraLog = app.astraSame && AstraDepth::FollowLog();
+                if (!AstraDepth::PressCtrlUp()) return;   // (keys held: the next time round)
+                ++app.astraAsks; app.astraAskAt = now + 1500; app.astraTargeted = false;   // (not pressed again too soon: that would turn it off)
+            }
+            else if (app.astraAsks < 5)
+            {
+                app.astraAsks = (std::max)(app.astraAsks, 2) + 1; app.astraAskAt = now + 1500; app.astraTargeted = true;
+                app.astraLog = app.astraSame && AstraDepth::FollowLog();
+                AstraLink::Switch(true);
+            }
             else
             {
                 app.astraAsk = app.astraSame = false;
@@ -7448,8 +7625,12 @@ namespace
             else if (took == AstraDepth::Verdict::Flat && ++app.astraLooks < 3)
             {
                 Log("abxylute 3D One: AstraDepth3D took the picture for a flat one -- asked to look again");
-                app.astraSameUntil = now + 8000;
-                send();
+                const int looks = app.astraLooks;
+                ask();
+                app.astraLooks = looks; app.astraAskAt = now;
+                // (The list settles it, for the 3D asked for over its interface.)
+                if (looks > 1 && AstraDepth::ListingOf(AstraDepth::OwnExe()) == AstraDepth::Listing::SideBySide) app.astraByKeys = false;
+                return;
             }
             else if (took == AstraDepth::Verdict::Flat || now > app.astraSameUntil)
             {
@@ -7466,6 +7647,8 @@ namespace
         {
             app.astraWasOn = app.astraSame = false;
             if (!WantsClickThrough(app)) return;
+            // (Tied to the picture, it goes off for a menu over it too: that is not the switch.)
+            if (app.astraTargeted && AstraMenuOver(app)) { ask(); return; }
             Log("abxylute 3D One: turned off with the 3D switch");
             app.astraPaused = true;
             SetWeaving(app, false);
@@ -10936,6 +11119,7 @@ static void LoopBody(AppState& app, bool frame, bool panel)
         // up to a poll interval. Cheap when nothing changed (a few
         // window-rect reads; SetWindowRgn only on change).
         UpdateTaskbarCutout(app, false);
+        UpdateAstraGlass(app);   // (abxylute 3D One: the taskbar and menus in both eyes)
         // Fullscreen apps popping above the weave (throttled to 250ms --
         // walks the z-order above us).
         {
@@ -11719,7 +11903,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int)
         {
             // This thread only has the windows' messages and the panel to do:
             // sleep until a message arrives, or the open panel is due a redraw.
-            MsgWaitForMultipleObjectsEx(0, nullptr, app.gui.IsVisible() ? 4 : 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            MsgWaitForMultipleObjectsEx(0, nullptr, app.gui.IsVisible() ? 4 : g_astraGlass ? 30 : 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }
         else
         {

@@ -372,6 +372,22 @@ bool SetListed(const std::vector<std::wstring>& exes, bool on, std::string& msg)
     return true;
 }
 
+bool PressCtrlUp()
+{
+    // (With Alt held as well it would be Ctrl+Alt+Up: that turns the screen round on Intel graphics.)
+    for (int vk : { VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN }) if (GetAsyncKeyState(vk) & 0x8000) return false;
+    INPUT in[4]{};
+    for (INPUT& i : in) i.type = INPUT_KEYBOARD;
+    in[0].ki.wVk = in[3].ki.wVk = VK_CONTROL;
+    in[1].ki.wVk = in[2].ki.wVk = VK_UP;
+    in[1].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
+    in[2].ki.dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP;
+    in[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    const UINT sent = SendInput(4, in, sizeof(INPUT));
+    Log("AstraDepth3D: Ctrl+Up pressed for its 3D%s", sent == 4 ? "" : ": NOT let through");
+    return true;
+}
+
 bool FollowLog()
 {
     s_log = LogPath();

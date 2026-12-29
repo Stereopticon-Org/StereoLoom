@@ -67,6 +67,12 @@ namespace srw::AstraDepth
     // The PC's own built-in screen, as Windows has it now. False: none, or more than one.
     bool FindDisplay(RECT& out);
 
+    // Presses AstraDepth3D's own Ctrl+Up: its 3D on, or off where it is on (AstraLink tells
+    // which it is). The 3D turned on this way is not tied to any window: a menu or the
+    // taskbar over the picture does not end it, as it does the 3D asked for over its
+    // interface. False: not now, a Ctrl, Alt, Shift or Windows key is being held.
+    bool PressCtrlUp();
+
     // What AstraDepth3D took the picture for when its 3D went on, from its own log
     // (logs\Interwave-<date>.log, "check stereo format:True"). FollowLog: from now on;
     // false: the log can't be read. Took: the last it said since.

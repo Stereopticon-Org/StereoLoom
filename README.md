@@ -106,7 +106,7 @@ the stereo format, Gaussian Splats) works the same whichever is chosen.
   The screen goes black for a moment while the display switches between 2D and
   3D, instead of flickering (Hide 3D Switch Flicker turns this off). The eye
   tracker drives Gaussian Splats and head tracking as the SR one does.
-- **abxylute 3D One** (experimental: not yet tried on the handheld itself): the
+- **abxylute 3D One** (experimental): the
   glasses-free 3D handheld's own screen. There is no SDK for it; the
   **AstraDepth3D** that comes with it follows your eyes and weaves whatever fills
   the screen. It takes one layout, half side by side (anything else it makes 3D by
@@ -120,7 +120,9 @@ the stereo format, Gaussian Splats) works the same whichever is chosen.
 
   The handheld's **3D switch** (or Ctrl+Up) turns both off and on again. The 3D
   goes off while Stereo Loom's panel or another window is in front, and comes
-  back after. **Hide Eye Tracking Light** takes away AstraDepth3D's green or
+  back after. The taskbar and the program's own menus (a right-click) are drawn in
+  both eyes over the picture, so they show whole and can be used as always.
+  **Hide Eye Tracking Light** takes away AstraDepth3D's green or
   orange mark at the top of the screen (Windows asks for administrator approval,
   and again each time Stereo Loom starts). AstraDepth3D looks at the picture
   when the 3D goes on, to tell side by side from flat; Stereo Loom shows it the
