@@ -43,6 +43,7 @@ namespace srw
         char         sourceName[160] = "";   // what's being weaved (window title / "Monitor")
         HMONITOR     srMonitor      = nullptr; // the SR display's monitor ("This Display")
         bool         astraOutput    = false;   // the output is the abxylute 3D One's (AstraDepth3D)
+        int          astraHead      = 0;       // head tracking from the 3D One's camera: 0 no, 1 nobody seen (or its 3D is off), 2 following
         int          astraShows     = -1;      // ... and what it shows: 0 the program in front, 1 a window picked, 2 the Looking Glass (-1: something else)
         int          astra3D        = 0;       // ... and its 3D: 0 not known, 1 off, 2 on (AstraLink::Weave)
         HMONITOR     captureMonitor = nullptr; // the monitor currently being captured

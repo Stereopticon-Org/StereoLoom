@@ -20,6 +20,7 @@
 #include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 
 namespace SR { class SRContext; class SwitchableLensHint; }
 
@@ -47,6 +48,8 @@ namespace srw
         // false the listener tears down. Idempotent. Returns false if
         // first-time SR context creation fails (SR Platform service
         // unavailable); the output flags then default to false.
+        // Without the SR Platform the abxylute 3D One's own tracking is used, where that
+        // is: the position only.
         bool SetOutputs(bool openTrack, bool freeTrack, bool trackIR,
                         const char* host = "127.0.0.1", int port = 4242);
 
@@ -66,6 +69,8 @@ namespace srw
         bool IsOpenTrackEnabled() const { return m_otOn.load(std::memory_order_acquire); }
         bool IsFreeTrackEnabled() const { return m_ftOn.load(std::memory_order_acquire); }
         bool IsTrackIREnabled()   const { return m_tirOn.load(std::memory_order_acquire); }
+        // The poses are the abxylute 3D One's: a position, and no orientation.
+        bool IsFromAstra()        const { return m_poll.joinable(); }
 
         // Live-update the pipeline config (sensitivity, modes, offsets).
         // Thread-safe: protected by the same mutex as the head-pose
@@ -74,7 +79,8 @@ namespace srw
         void SetConfig(const OpenTrackConfig& cfg);
 
         // "Calibrate" -- set the current head orientation as the neutral
-        // pose, applied as additive offsets in the pipeline config.
+        // pose, applied as additive offsets in the pipeline config. (With the abxylute 3D
+        // One's tracking, which has no orientation: where the head is, as the middle.)
         void CalibrateNeutral();
 
         // Diagnostic counters (lock-free reads).
@@ -82,8 +88,17 @@ namespace srw
         uint64_t FailedPackets() const{ return m_failed.load(std::memory_order_relaxed); }
 
     private:
-        class ListenerImpl;
+        // What is done with each pose, wherever it comes from: the filter, the settings, the
+        // sending. (There while anything is on.)
+        struct Core;
+        std::unique_ptr<Core>         m_core;
+        class ListenerImpl;           // the SR Platform's head tracking
         std::unique_ptr<ListenerImpl> m_listener;
+        // The abxylute 3D One's (AstraTrack), where there is no SR Platform: looked at on a
+        // thread of its own.
+        std::thread                   m_poll;
+        std::atomic<bool>             m_pollStop{ false };
+        void StopPolling();
         OpenTrackSender               m_sender;
         FreeTrackSender               m_ftSender;
         // Bridge-owned SRContext: independent of the weaver's, so the

@@ -2851,6 +2851,13 @@ bool Gui::Render(GuiState& state)
                 const float arrYAdj = -0.10f * lblSz.y;
                 dl->AddText(ImVec2(startX + lblSz.x, baseY + arrYAdj), col, arr);
             }
+            if (state.astraHead != 0)
+            {
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextDisabled(state.astraHead == 2 ? "Following your head with the 3D One's camera. It tells where your head is, not how it is turned: X, Y and Z only."
+                                                         : "The 3D One's camera follows your head while its 3D is on: X, Y and Z only.");
+                ImGui::PopTextWrapPos();
+            }
         }
 
         // GAUSSIAN SPLATS section: the look-around (the two eyes' views redrawn from where the head is),

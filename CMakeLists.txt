@@ -203,6 +203,7 @@ add_executable(StereoLoom WIN32
     src/AstraList.cpp
     src/AstraList.h
     src/AstraLink.cpp
+    src/AstraTrack.cpp
     src/AstraLink.h
     src/Vision3D.cpp
     src/Vision3D.h

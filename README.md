@@ -136,10 +136,14 @@ the stereo format, Gaussian Splats) works the same whichever is chosen.
   side by side programs (`gamelist.json`, backed up first) and restarts
   AstraDepth3D, and Windows asks for administrator approval. On this output
   **Fullscreen** shows the program in front rather than the screen. **Window** shows the
-  window picked in 3D where it is, and **Looking Glass** what is under a frame that can be
-  dragged and sized, with the rest of the desktop flat round it and in use as always (at
+  window picked in 3D where it is, and **Looking Glass** what is under a window of its
+  own that can be dragged and sized, with the rest of the desktop flat round it and in use as always (at
   half its sharpness sideways, as everything on this display's 3D is). Finding 3D pictures
   on a web page by itself is not available: put the Looking Glass over one.
+  **Head tracking** (OpenTrack, FreeTrack, TrackIR) and what follows the viewer
+  (Gaussian Splats, light fields, RGB + Depth) use the 3D One's own camera, while its 3D
+  is on. AstraDepth3D has where the head is but not how it is turned or tilted, so only
+  X, Y and Z are sent; Ctrl+Alt+R makes where the head is now the middle.
   Where AstraDepth3D is not found, it is plain
   **Side-by-Side** (Half) instead.
 - **Anaglyph**: red / cyan, green / magenta or amber / blue glasses, on any

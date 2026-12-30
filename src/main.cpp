@@ -9,6 +9,7 @@
 #include "Zondision.h"
 #include "AstraDepth.h"
 #include "AstraLink.h"
+#include "AstraTrack.h"
 #include "TrayIcon.h"
 #include "UpdateChecker.h"
 #include "Capture.h"
@@ -3529,23 +3530,24 @@ namespace
     // The taskbar and what opens from it (its menus, the hidden icons, the pictures over its
     // buttons, Start): windows of Windows' shell, but not the desktop or a folder, which are
     // programs like any other here. (Remembered: asked for many windows, many times a second.)
-    bool IsShellPopup(HWND h)
+    struct KnownWindow { DWORD pid; bool shell, astra; };   // (astra: one of AstraDepth3D's own)
+    KnownWindow WindowIs(HWND h)
     {
-        struct Known { DWORD pid; bool is; };
-        static std::map<HWND, Known> s_known;
+        static std::map<HWND, KnownWindow> s_known;
         DWORD pid = 0;
         GetWindowThreadProcessId(h, &pid);
         const auto it = s_known.find(h);
-        if (it != s_known.end() && it->second.pid == pid) return it->second.is;
+        if (it != s_known.end() && it->second.pid == pid) return it->second;
         if (s_known.size() > 500) s_known.clear();
         char cls[64] = {};
         GetClassNameA(h, cls, (int)sizeof(cls));
-        bool is = IsShellWindowUncached(h) || _stricmp(ForegroundExeBaseName(h).c_str(), "TextInputHost.exe") == 0;   // (the touch keyboard)
+        const std::string exe = ForegroundExeBaseName(h);
+        bool is = IsShellWindowUncached(h) || _stricmp(exe.c_str(), "TextInputHost.exe") == 0;   // (the touch keyboard)
         for (const char* c : { "Progman", "WorkerW", "CabinetWClass", "ExploreWClass", "OperationStatusWindow", "#32770" })
             if (!strcmp(cls, c)) is = false;
-        s_known[h] = { pid, is };
-        return is;
+        return s_known[h] = { pid, is, _stricmp(exe.c_str(), "AstraDepth3D.exe") == 0 };
     }
+    bool IsShellPopup(HWND h) { return WindowIs(h).shell; }
 
     // For the log alone: what kind of window it is, never its title.
     std::string WindowKind(HWND h)
@@ -3819,173 +3821,134 @@ namespace
 
     // --- The Looking Glass on the abxylute 3D One ------------------------------------
     // Everywhere else the glass is Stereo Loom's own window, woven. Here that window is the
-    // whole screen, so the glass is a frame of its own: a bar to drag it by, edges to size it
-    // by, and nothing inside, where the mouse goes to what is under it. What is under it is
-    // taken from the window there. (Its window's procedure only moves it; the loop does the
-    // rest: UpdateAstraLoupe.)
-    struct { HWND wnd = nullptr; RECT at{}, start{}; POINT from{}; int hit = 0; float scale = 1.0f; bool dragged = false; UINT32 finger = 0; } g_loupe;
-    int LoupeBar()  { return (int)(34 * g_loupe.scale); }
-    int LoupeEdge() { return (int)(9 * g_loupe.scale); }
-    RECT LoupeInside() { const RECT& o = g_loupe.at; return { o.left + LoupeEdge(), o.top + LoupeBar(), o.right - LoupeEdge(), o.bottom - LoupeEdge() }; }
+    // whole screen, so the glass is a window of its own: an ordinary one, with Windows' own
+    // title bar and edges as on an SR display, and nothing inside, where the mouse and a
+    // finger go to what is under it. What is under it is taken from the window there.
+    // (UpdateAstraLoupe does the rest.)
+    //
+    // Nothing inside: painted in a colour that its layered window has as see-through, which
+    // lets clicks through as well. Looked at (UpdateAstraLoupe): should Windows not let them
+    // through, the inside is cut out of the window instead, at the cost of its looks.
+    constexpr COLORREF kLoupeClear = RGB(2, 1, 3);
+    struct { HWND wnd = nullptr; bool dragged = false, cut = false; } g_loupe;
 
-    void PlaceLoupe(const RECT& o)
+    // Put away: the keyboard back to the program it was over, if the glass had it.
+    void HideLoupe(AppState& app)
     {
-        const bool sized = o.right - o.left != g_loupe.at.right - g_loupe.at.left || o.bottom - o.top != g_loupe.at.bottom - g_loupe.at.top;
-        g_loupe.at = o;
-        if (!g_loupe.wnd) return;
-        SetWindowPos(g_loupe.wnd, nullptr, o.left, o.top, o.right - o.left, o.bottom - o.top, SWP_NOZORDER | SWP_NOACTIVATE);
-        if (!sized) return;
-        const int w = o.right - o.left, h = o.bottom - o.top;
-        HRGN all = CreateRectRgn(0, 0, w, h), in = CreateRectRgn(LoupeEdge(), LoupeBar(), w - LoupeEdge(), h - LoupeEdge());
-        CombineRgn(all, all, in, RGN_DIFF);
-        DeleteObject(in);
+        if (!g_loupe.wnd || !IsWindowVisible(g_loupe.wnd)) return;
+        if (GetForegroundWindow() == g_loupe.wnd && app.sourceWindow && IsWindow(app.sourceWindow)) SetForegroundWindow(app.sourceWindow);
+        ShowWindowAsync(g_loupe.wnd, SW_HIDE);
+    }
+
+    RECT LoupeInside()   // on the screen
+    {
+        RECT c{};
+        if (!g_loupe.wnd || IsIconic(g_loupe.wnd) || !GetClientRect(g_loupe.wnd, &c)) return {};
+        POINT tl{ 0, 0 };
+        ClientToScreen(g_loupe.wnd, &tl);
+        OffsetRect(&c, tl.x, tl.y);
+        return c;
+    }
+
+    void CutLoupe()
+    {
+        RECT w{}, in = LoupeInside();
+        if (IsRectEmpty(&in) || !GetWindowRect(g_loupe.wnd, &w)) return;
+        HRGN all = CreateRectRgn(0, 0, w.right - w.left, w.bottom - w.top), c = CreateRectRgn(in.left - w.left, in.top - w.top, in.right - w.left, in.bottom - w.top);
+        CombineRgn(all, all, c, RGN_DIFF);
+        DeleteObject(c);
         SetWindowRgn(g_loupe.wnd, all, TRUE);
-        InvalidateRect(g_loupe.wnd, nullptr, TRUE);
     }
 
-    int LoupeHit(POINT pt)   // (client)
-    {
-        const int w = g_loupe.at.right - g_loupe.at.left, h = g_loupe.at.bottom - g_loupe.at.top, corner = LoupeBar(), edge = LoupeEdge();
-        if (pt.y < LoupeBar() && pt.x >= w - LoupeBar() - edge) return HTCLOSE;
-        const bool low = pt.y >= h - edge, left = pt.x < edge, right = pt.x >= w - edge;
-        if ((low && pt.x < corner) || (left && pt.y >= h - corner)) return HTBOTTOMLEFT;
-        if ((low && pt.x >= w - corner) || (right && pt.y >= h - corner)) return HTBOTTOMRIGHT;
-        return low ? HTBOTTOM : pt.y < LoupeBar() && pt.x >= edge ? HTCAPTION : left ? HTLEFT : right ? HTRIGHT : HTCAPTION;
-    }
-
-    // Pressed, moved and let go, by the mouse or a finger. (Points on the screen.)
-    void LoupeDown(HWND hwnd, POINT pt)
-    {
-        POINT c = pt;
-        ScreenToClient(hwnd, &c);
-        g_loupe.hit = LoupeHit(c);
-        g_loupe.from = pt;
-        g_loupe.start = g_loupe.at;
-        g_loupe.dragged = g_loupe.hit != HTCLOSE;
-    }
-    void LoupeMove(HWND hwnd, POINT pt)
-    {
-        if (!g_loupe.dragged) return;
-        const int dx = pt.x - g_loupe.from.x, dy = pt.y - g_loupe.from.y, minW = (int)(220 * g_loupe.scale), minH = (int)(160 * g_loupe.scale);
-        RECT o = g_loupe.start;
-        const int hit = g_loupe.hit;
-        if (hit == HTCAPTION) OffsetRect(&o, dx, dy);
-        if (hit == HTLEFT || hit == HTBOTTOMLEFT)   o.left   = (std::min)(o.left + dx, o.right - minW);
-        if (hit == HTRIGHT || hit == HTBOTTOMRIGHT) o.right  = (std::max)(o.right + dx, o.left + minW);
-        if (hit == HTBOTTOM || hit == HTBOTTOMLEFT || hit == HTBOTTOMRIGHT) o.bottom = (std::max)(o.bottom + dy, o.top + minH);
-        // (Its bar never off the screen, to be got hold of again.)
-        MONITORINFO mi{ sizeof(mi) };
-        if (hit == HTCAPTION && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi))
-        {
-            const RECT& m = mi.rcMonitor;
-            const int keep = 2 * LoupeBar();
-            OffsetRect(&o, o.right < m.left + keep ? m.left + keep - o.right : o.left > m.right - keep ? m.right - keep - o.left : 0,
-                           o.top < m.top ? m.top - o.top : o.top > m.bottom - keep ? m.bottom - keep - o.top : 0);
-        }
-        PlaceLoupe(o);
-    }
-    void LoupeUp(HWND hwnd, POINT pt)
-    {
-        ScreenToClient(hwnd, &pt);
-        const bool close = g_loupe.hit == HTCLOSE && LoupeHit(pt) == HTCLOSE;
-        g_loupe.dragged = false; g_loupe.hit = 0;
-        if (close && g_app) PostMessageW(g_app->hwnd, WM_APP_ASTRA, 4, 0);
-    }
+    void UpdateAstraGlass(AppState& app);   // fwd decl (below)
 
     LRESULT CALLBACK LoupeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     {
         switch (msg)
         {
-        case WM_POINTERDOWN: case WM_POINTERUPDATE: case WM_POINTERUP: case WM_POINTERCAPTURECHANGED:
+        case WM_ERASEBKGND:
         {
-            // (A finger: taken here, as Windows waits to see what it does before it makes a mouse of it.)
-            const UINT32 id = GET_POINTERID_WPARAM(wp);
-            POINTER_INPUT_TYPE type = PT_POINTER;
-            if (!GetPointerType(id, &type) || type != PT_TOUCH) break;
-            const POINT pt{ (short)LOWORD(lp), (short)HIWORD(lp) };
-            if (msg == WM_POINTERDOWN) { if (!g_loupe.finger) { g_loupe.finger = id; LoupeDown(hwnd, pt); } }
-            else if (id != g_loupe.finger) {}
-            else if (msg == WM_POINTERUPDATE) LoupeMove(hwnd, pt);
-            else
+            RECT c{};
+            GetClientRect(hwnd, &c);
+            const HBRUSH b = CreateSolidBrush(kLoupeClear);
+            FillRect((HDC)wp, &c, b);
+            DeleteObject(b);
+            return 1;
+        }
+        case WM_GETMINMAXINFO:   // (as Stereo Loom's own window)
+            ((MINMAXINFO*)lp)->ptMinTrackSize = { 200, 200 };
+            return 0;
+        // While it is moved or sized Windows has this thread to itself: the picture is kept up from here.
+        case WM_ENTERSIZEMOVE: g_loupe.dragged = true;  SetTimer(hwnd, 1, 8, nullptr); return 0;
+        case WM_WINDOWPOSCHANGING:   // (each step of it would put the window on top again, over the picture)
+            if (g_loupe.dragged) ((WINDOWPOS*)lp)->flags |= SWP_NOZORDER;
+            break;
+        case WM_EXITSIZEMOVE:  g_loupe.dragged = false; KillTimer(hwnd, 1);            return 0;
+        case WM_SIZE:
+            if (wp == SIZE_MAXIMIZED)   // (dragged to the top of the screen: as its Maximise button)
             {
-                if (msg == WM_POINTERUP) LoupeUp(hwnd, pt);
-                g_loupe.dragged = false; g_loupe.finger = 0;
+                PostMessageW(hwnd, WM_APP, 0, 0);
+                return 0;
             }
+            if (g_loupe.cut) CutLoupe();
+            if (g_loupe.dragged && g_app) { AppLock lock; UpdateAstraGlass(*g_app); }
+            break;
+        case WM_MOVE:
+        case WM_TIMER:
+            if (g_loupe.dragged && g_app) { AppLock lock; UpdateAstraGlass(*g_app); }
+            break;
+        case WM_APP:
+        {
+            WINDOWPLACEMENT p{ sizeof(p) };
+            if (GetWindowPlacement(hwnd, &p)) { p.showCmd = SW_SHOWNOACTIVATE; SetWindowPlacement(hwnd, &p); }
+            SendMessageW(hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
             return 0;
         }
-        case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
-        case WM_NCHITTEST:     return HTCLIENT;
-        case WM_ERASEBKGND:    return 1;
-        case WM_SETCURSOR:
-        {
-            POINT pt{};
-            GetCursorPos(&pt); ScreenToClient(hwnd, &pt);
-            const int hit = LoupeHit(pt);
-            SetCursor(LoadCursor(nullptr, hit == HTBOTTOMLEFT ? IDC_SIZENESW : hit == HTBOTTOMRIGHT ? IDC_SIZENWSE : hit == HTBOTTOM ? IDC_SIZENS :
-                                          hit == HTLEFT || hit == HTRIGHT ? IDC_SIZEWE : hit == HTCLOSE ? IDC_HAND : IDC_SIZEALL));
-            return TRUE;
-        }
-        case WM_LBUTTONDOWN:
-        {
-            POINT pt{ (short)LOWORD(lp), (short)HIWORD(lp) };
-            ClientToScreen(hwnd, &pt);
-            SetCapture(hwnd);
-            LoupeDown(hwnd, pt);
+        case WM_SYSCOMMAND:
+            // (Maximise, or a double click on its title: Fullscreen, as on an SR display.)
+            if ((wp & 0xFFF0) == SC_MAXIMIZE)
+            {
+                if (g_app) PostMessageW(g_app->hwnd, WM_COMMAND, MAKEWPARAM(ID_TRAY_SRC_MONITOR, 0), 0);
+                return 0;
+            }
+            break;
+        case WM_SETTINGCHANGE: ApplyCaptionTheme(hwnd); break;
+        case WM_CLOSE:
+            if (g_app) PostMessageW(g_app->hwnd, WM_APP_ASTRA, 4, 0);
             return 0;
-        }
-        case WM_MOUSEMOVE:
-        case WM_LBUTTONUP:
-        {
-            if (GetCapture() != hwnd) return 0;
-            POINT pt{ (short)LOWORD(lp), (short)HIWORD(lp) };
-            ClientToScreen(hwnd, &pt);
-            if (msg == WM_MOUSEMOVE) LoupeMove(hwnd, pt);
-            else { LoupeUp(hwnd, pt); ReleaseCapture(); }
-            return 0;
-        }
-        case WM_CAPTURECHANGED: g_loupe.dragged = false; return 0;
-        case WM_PAINT:
-        {
-            PAINTSTRUCT ps{};
-            const HDC dc = BeginPaint(hwnd, &ps);
-            const RECT all{ 0, 0, g_loupe.at.right - g_loupe.at.left, g_loupe.at.bottom - g_loupe.at.top };
-            const HBRUSH back = CreateSolidBrush(RGB(38, 34, 32)), line = CreateSolidBrush(RGB(196, 122, 74));
-            FillRect(dc, &all, back);
-            RECT in{ LoupeEdge() - 2, LoupeBar() - 2, all.right - LoupeEdge() + 2, all.bottom - LoupeEdge() + 2 };
-            FillRect(dc, &in, line);   // (a line round the inside: the inside itself is not there)
-            const HFONT font = CreateFontW(-(int)(15 * g_loupe.scale), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-            const HGDIOBJ was = SelectObject(dc, font);
-            SetBkMode(dc, TRANSPARENT);
-            SetTextColor(dc, RGB(240, 232, 224));
-            RECT text{ LoupeEdge() + (int)(6 * g_loupe.scale), 0, all.right - LoupeBar() - LoupeEdge(), LoupeBar() };
-            DrawTextW(dc, L"Looking Glass", -1, &text, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
-            RECT x{ all.right - LoupeBar() - LoupeEdge(), 0, all.right - LoupeEdge(), LoupeBar() };
-            DrawTextW(dc, L"\u00D7", -1, &x, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
-            SelectObject(dc, was);
-            DeleteObject(font); DeleteObject(back); DeleteObject(line);
-            EndPaint(hwnd, &ps);
-            return 0;
-        }
         }
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
 
-    // Where it is: as it was left, or the middle of the screen, 16:9.
-    void ReadyLoupe(AppState& app)
+    // The window made, where it was left or in the middle of the screen, 16:9. (Not shown yet.)
+    bool ReadyLoupe(AppState& app)
     {
         const RECT& d = app.srDisplayRect;
-        RECT x{};
-        const UINT dpi = GetDpiForWindow(app.hwnd);
-        g_loupe.scale = dpi ? dpi / 96.0f : 1.0f;
-        if (!IsRectEmpty(&g_loupe.at) && IntersectRect(&x, &g_loupe.at, &d)) return;
+        RECT at{}, x{};
+        if (g_loupe.wnd && (IsIconic(g_loupe.wnd) || (GetWindowRect(g_loupe.wnd, &at) && IntersectRect(&x, &at, &d)))) return true;
+        constexpr DWORD kStyle = WS_OVERLAPPEDWINDOW, kEx = WS_EX_TOPMOST | WS_EX_LAYERED;
         const int w = (d.right - d.left) / 2, h = w * 9 / 16, l = (d.left + d.right - w) / 2, t = (d.top + d.bottom - h) / 2;
-        g_loupe.at = { l - LoupeEdge(), t - LoupeBar(), l + w + LoupeEdge(), t + h + LoupeEdge() };
+        RECT o{ l, t, l + w, t + h };
+        AdjustWindowRectExForDpi(&o, kStyle, FALSE, kEx, GetDpiForWindow(app.hwnd));
+        if (g_loupe.wnd) { SetWindowPos(g_loupe.wnd, nullptr, o.left, o.top, o.right - o.left, o.bottom - o.top, SWP_NOZORDER | SWP_NOACTIVATE); return true; }
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = LoupeProc; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"SRLoomAstraLoupe";
+        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        wc.hIcon = (HICON)LoadImageW(wc.hInstance, MAKEINTRESOURCEW(IDI_TRAY), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE);
+        RegisterClassW(&wc);
+        g_loupe.wnd = CreateWindowExW(kEx, wc.lpszClassName, L"Stereo Loom", kStyle, o.left, o.top, o.right - o.left, o.bottom - o.top,
+                                      nullptr, nullptr, wc.hInstance, nullptr);
+        if (!g_loupe.wnd) { Log("abxylute 3D One: no window for the Looking Glass (error %lu)", GetLastError()); return false; }
+        SetLayeredWindowAttributes(g_loupe.wnd, kLoupeClear, 255, LWA_COLORKEY);
+        ApplyCaptionTheme(g_loupe.wnd);
+        return true;
     }
 
     // The program's window under the middle of the glass. (Not its menus, nor anything of the shell's or ours.)
     HWND WindowUnderLoupe(AppState& app)
     {
         const RECT in = LoupeInside();
+        if (IsRectEmpty(&in)) return nullptr;
         const POINT c{ (in.left + in.right) / 2, (in.top + in.bottom) / 2 };
         for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT))
         {
@@ -4004,24 +3967,28 @@ namespace
         static ULONGLONG s_switchAt = 0;
         if (!AstraLoupe(app) || !app.weavingEnabled)
         {
-            if (g_loupe.wnd && IsWindowVisible(g_loupe.wnd)) ShowWindow(g_loupe.wnd, SW_HIDE);
+            HideLoupe(app);
             app.astraHole = {};
             return;
         }
-        if (!g_loupe.wnd)
-        {
-            WNDCLASSW wc{};
-            wc.lpfnWndProc = LoupeProc; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"SRLoomAstraLoupe";
-            RegisterClassW(&wc);
-            ReadyLoupe(app);
-            const RECT o = g_loupe.at;
-            g_loupe.wnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"Looking Glass", WS_POPUP,
-                                          o.left, o.top, o.right - o.left, o.bottom - o.top, nullptr, nullptr, wc.hInstance, nullptr);
-            if (!g_loupe.wnd) { Log("abxylute 3D One: no window for the Looking Glass (error %lu)", GetLastError()); app.astraLoupe = false; return; }
-            g_loupe.at = {};
-            PlaceLoupe(o);   // (and its shape)
-        }
+        if (!ReadyLoupe(app)) { app.astraLoupe = false; return; }
         if (!IsWindowVisible(g_loupe.wnd)) SetWindowPos(g_loupe.wnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if (IsIconic(g_loupe.wnd)) { app.astraHole = {}; return; }   // (minimised: the 3D is off for as long -- UpdateAstra3D)
+        {
+            static ULONGLONG s_lookAt = 0;
+            const RECT in = LoupeInside();
+            if (!g_loupe.cut && GetTickCount64() > s_lookAt && !IsRectEmpty(&in))
+            {
+                s_lookAt = GetTickCount64() + 1000;
+                const HWND at = WindowFromPoint(POINT{ (in.left + in.right) / 2, (in.top + in.bottom) / 2 });
+                if (at && GetAncestor(at, GA_ROOT) == g_loupe.wnd)
+                {
+                    g_loupe.cut = true;
+                    CutLoupe();
+                    Log("abxylute 3D One: the Looking Glass did not let the mouse through: its inside is cut out");
+                }
+            }
+        }
         const HWND under = WindowUnderLoupe(app);
         const ULONGLONG now = GetTickCount64();
         if (under && under != app.sourceWindow && now - s_switchAt > 250)
@@ -4101,7 +4068,7 @@ namespace
             // All there is, from the top down to the desktop itself.
             for (HWND h = GetTopWindow(nullptr); h && want.size() < 48; h = GetWindow(h, GW_HWNDNEXT))
             {
-                if (!seen(h, x)) continue;
+                if (!seen(h, x) || WindowIs(h).astra) continue;
                 char cls[64] = {};
                 GetClassNameA(h, cls, (int)sizeof(cls));
                 if (!strncmp(cls, "SRLoomAstraPlain", 16)) continue;
@@ -4273,7 +4240,7 @@ namespace
             if (above)
             {
                 if (now - it->pushAt > 1000) { it->pushAt = now; it->pushes = 0; }
-                if (!barred && ++it->pushes <= (it->over ? 1 : 5)) raise = true;
+                if (!barred && (++it->pushes <= (it->over ? 1 : 5) || h == g_loupe.wnd || h == panel)) raise = true;   // (ours do not fight for it)
                 else if (!it->over) { it->over = true; Log("abxylute 3D One: can't be got under the picture: %s", WindowKind(h).c_str()); }
             }
             else if (now - it->pushAt > 1500) it->over = false;
@@ -4287,7 +4254,7 @@ namespace
                     it->lookAt = now + 2000;
                 }
                 it->wasAbove = above;
-                if (it->lookAt && now >= it->lookAt && looks < 4 && IsWindowVisible(s_glass) && !it->parts.empty())
+                if (it->lookAt && now >= it->lookAt && looks < 1 && IsWindowVisible(s_glass) && !it->parts.empty())
                 {
                     it->lookAt = 0; ++looks;
                     LogAstraGlass(h == bar ? "the taskbar" : "Stereo Loom's panel", d, first[0], first[1]);
@@ -4660,6 +4627,11 @@ namespace
         // (abxylute 3D One's Looking Glass: over the whole screen, the 3D where the glass is, whatever becomes of the window under it.)
         if (AstraLoupe(app))
         {
+            if (g_loupe.wnd && IsIconic(g_loupe.wnd))
+            {
+                if (IsWindowVisible(app.hwnd)) ShowWindow(app.hwnd, SW_HIDE);
+                return;
+            }
             if (!IsRectEmpty(&app.astraHole)) PlaceForAstra(app, app.astraHole);
             const RECT& d = app.srDisplayRect;
             RECT is{};
@@ -4982,7 +4954,7 @@ namespace
             app.astraTop = true;   // (also when it is turned on in the panel, in front of the program)
             if (app.mode == OutputMode::WindowOverlay) DontMindForTaskbar(app.hwnd, true);   // (before it shows: UpdateAstraGlass)
         }
-        if (!enable && g_loupe.wnd) ShowWindowAsync(g_loupe.wnd, SW_HIDE);
+        if (!enable) HideLoupe(app);
         if (!enable && g_astraGlassWnd) ShowWindowAsync(g_astraGlassWnd, SW_HIDE);   // (with the picture, not a moment after)
         // Bump process priority while weaving so Windows' scheduler is less likely
         // to deschedule the render loop mid-frame -- tighter frame pacing, fewer
@@ -5194,6 +5166,7 @@ namespace
         char cls[64] = {};
         GetClassNameA(fg, cls, (int)sizeof(cls));
         if (strcmp(cls, "SRWeaverWindow") == 0 || strcmp(cls, "SRWeaverGuiWindow") == 0 ||
+            strcmp(cls, "SRLoomAstraLoupe") == 0 ||
             strcmp(cls, "Shell_TrayWnd") == 0 || strcmp(cls, "#32768") == 0)   // ours / shell / popup menu
             return;
         app.lastForeground = fg;
@@ -5291,6 +5264,7 @@ namespace
         if (fg) GetClassNameA(fg, cls, (int)sizeof(cls));
         const bool ours = !fg || fg == app.hwnd || !IsWindow(fg) ||
                           strcmp(cls, "SRWeaverWindow") == 0 || strcmp(cls, "SRWeaverGuiWindow") == 0 ||
+                          strcmp(cls, "SRLoomAstraLoupe") == 0 ||
                           strcmp(cls, "Shell_TrayWnd") == 0 || strcmp(cls, "#32768") == 0;
         if (ours)
             fg = app.lastForeground;   // we (GUI/menu) had focus; use the window active before us
@@ -5418,7 +5392,8 @@ namespace
     // front till there is one. False: there is no program at all.
     bool UseAstraLoupe(AppState& app)
     {
-        ReadyLoupe(app);
+        if (!ReadyLoupe(app)) { app.astraLoupe = false; return false; }
+        if (IsIconic(g_loupe.wnd)) ShowWindow(g_loupe.wnd, SW_SHOWNOACTIVATE);   // (asked for again)
         HWND w = WindowUnderLoupe(app);
         if (!w) w = FrontProgramWindow(app);
         const bool same = w && app.source == SourceKind::CaptureWindow && app.sourceWindow == w && app.capture.IsActive();
@@ -8225,7 +8200,8 @@ namespace
             return;
         }
         // (The program shown is minimised: nothing is up, and what is on the screen is flat.)
-        const bool away = app.mode == OutputMode::WindowOverlay && !AstraLoupe(app) && app.sourceWindow && IsIconic(app.sourceWindow);
+        const bool away = AstraLoupe(app) ? g_loupe.wnd && IsIconic(g_loupe.wnd) :
+                          app.mode == OutputMode::WindowOverlay && app.sourceWindow && IsIconic(app.sourceWindow);
         if ((!IsWindowVisible(app.hwnd) && !away) || app.captureWarmup || app.mode == OutputMode::Windowed) return;
 
         // Only while the picture is what is in front.
@@ -11301,6 +11277,8 @@ static void LoopBody(AppState& app, bool frame, bool panel)
             else
                 strncpy_s(gs.sourceName, app.foreignDisplay ? "Display" : "Monitor", _TRUNCATE);
             gs.astraOutput = AstraOutput(app);
+            double head[3];
+            gs.astraHead = !app.openTrack.IsFromAstra() ? 0 : AstraTrack::GetHead(head) ? 2 : 1;
             gs.astraShows = !gs.astraOutput || app.source != SourceKind::CaptureWindow || app.mode != OutputMode::WindowOverlay ? -1 :
                             app.astraLoupe ? 2 : app.astraDesk ? 1 : 0;
             gs.astra3D = gs.astraOutput ? (int)AstraLink::State() : 0;

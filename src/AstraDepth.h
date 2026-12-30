@@ -39,6 +39,8 @@ namespace srw::AstraDepth
 {
     // AstraDepth3D.exe is in Program Files.
     bool Installed();
+    // ... its folder (empty: not there).
+    std::wstring Folder();
     // ... and running now.
     bool Running();
 

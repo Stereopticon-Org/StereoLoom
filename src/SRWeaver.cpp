@@ -1,4 +1,5 @@
 #include "SRWeaver.h"
+#include "AstraTrack.h"
 #include "Settings.h"
 #include "Zondision.h"
 #include "AstraDepth.h"
@@ -205,6 +206,15 @@ void SRWeaver::LensDisable()
 
 bool SRWeaver::GetPredictedEyePositions(float lEye[3], float rEye[3])
 {
+    // (The abxylute 3D One's own eye tracking: the middle between the eyes, and so the eyes either side of it.)
+    if (m_plainUp && m_output == DisplayOutput::AstraDepth)
+    {
+        double head[3];
+        if (!AstraTrack::GetHead(head)) return false;
+        for (int k = 0; k < 3; ++k) lEye[k] = rEye[k] = (float)head[k];
+        lEye[0] -= 31.5f; rEye[0] += 31.5f;
+        return true;
+    }
     if (m_weaver12)
     {
         try { m_weaver12->getPredictedEyePositions(lEye, rEye); return true; }
@@ -793,6 +803,11 @@ bool SRWeaver::GetHeadPose(double pos[3], double orient[3]) const
 {
     // (A Zondision display's own eye tracker.)
     if (m_plainUp && m_output == DisplayOutput::Zondision) return Zondision::GetHeadPose(pos, orient);
+    if (m_plainUp && m_output == DisplayOutput::AstraDepth)
+    {
+        orient[0] = orient[1] = orient[2] = 0.0;   // (it has only where the head is)
+        return AstraTrack::GetHead(pos);
+    }
     if (!m_headListener) return false;
     return m_headListener->get(pos, orient);
 }

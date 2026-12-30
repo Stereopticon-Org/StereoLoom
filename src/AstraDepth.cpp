@@ -266,6 +266,7 @@ namespace
     }
 }
 
+std::wstring Folder() { return Dir(); }
 bool Installed() { return !Dir().empty(); }
 bool Running() { return !Processes().empty(); }
 
