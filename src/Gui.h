@@ -104,6 +104,7 @@ namespace srw
         // for the typical game; the other four are user-tweakable for
         // titles that mirror an axis the wrong way.
         bool         openTrackInvertX     = true;
+        bool         openTrackSendX = true, openTrackSendY = true, openTrackSendZ = true;   // (astraHead: which of the position is sent)
         bool         openTrackInvertY     = false;
         bool         openTrackInvertZ     = false;
         bool         openTrackInvertYaw   = true;

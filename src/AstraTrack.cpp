@@ -84,7 +84,7 @@ bool GetHead(double mm[3])
     if (!Ready()) return false;
     static float     s_raw[4] = {};
     static bool      s_any = false, s_seen = false;
-    static ULONGLONG s_newAt = 0, s_logAt = 0;
+    static ULONGLONG s_newAt = 0, s_logAt = 0, s_faceAt = 0;
     static int       s_logs = 0;
     static double    s_head[3] = {};
     // (Enough to take the trembling off while the head is still, and out of the way when it moves.)
@@ -102,8 +102,12 @@ bool GetHead(double mm[3])
         memcpy(s_raw, v, sizeof(v));
     }
     // What is there stays there when the camera stops: live numbers are never the same for long.
-    const bool seen = s_newAt && now - s_newAt < 500 && v[3] > 0.5f && v[2] > 0.05f && v[2] < 5.0f &&
+    const bool face = s_newAt && now - s_newAt < 500 && v[3] > 0.5f && v[2] > 0.05f && v[2] < 5.0f &&
                       std::isfinite(v[0]) && std::isfinite(v[1]);
+    // (Just found, or found again, it can be far out for a few pictures: let it settle.)
+    if (!face) s_faceAt = 0;
+    else if (!s_faceAt) s_faceAt = now;
+    const bool seen = face && now - s_faceAt >= 150;
     if (seen && !s_seen) for (OneEuroFilter& f : s_steady) f = OneEuroFilter(80.0f, 1.5f, 0.03f);
     if (seen && (fresh || !s_seen))
     {

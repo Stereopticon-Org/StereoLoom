@@ -143,7 +143,8 @@ the stereo format, Gaussian Splats) works the same whichever is chosen.
   **Head tracking** (OpenTrack, FreeTrack, TrackIR) and what follows the viewer
   (Gaussian Splats, light fields, RGB + Depth) use the 3D One's own camera, while its 3D
   is on. AstraDepth3D has where the head is but not how it is turned or tilted, so only
-  X, Y and Z are sent; Ctrl+Alt+R makes where the head is now the middle.
+  X, Y and Z are sent, or those of them ticked in the panel; Ctrl+Alt+R makes where the
+  head is now the middle. The panel's switch is grey while it waits for the 3D.
   Where AstraDepth3D is not found, it is plain
   **Side-by-Side** (Half) instead.
 - **Anaglyph**: red / cyan, green / magenta or amber / blue glasses, on any

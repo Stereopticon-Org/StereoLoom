@@ -157,7 +157,7 @@ namespace srw
         bool         htOpenTrack;     // OpenTrack UDP active?
         bool         htFreeTrack;     // FreeTrack 2.0 active?
         bool         htTrackIR;       // TrackIR (NPClient) active?
-        int          htOutputMode;    // 1..5 -- see opentrack_pipeline.h
+        int          htOutputMode;    // 1..5 -- see opentrack_pipeline.h; 0: nothing to choose (a position only)
         // Profile list (NTM-style per-game auto-apply). Names + the
         // master "auto-apply" toggle drive the Profiles submenu.
         bool                     profilesAutoApply;

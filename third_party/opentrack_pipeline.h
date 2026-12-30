@@ -96,6 +96,10 @@ namespace srw
         //   4: X/Y/Z + Y/P/R      (full 6DOF; jittery on quick head turns)
         //   5: Yaw/Pitch/Roll only (rotation-only tracking)
         int   outputMode          = 1;
+
+        // Each of the position's axes sent at all (else 0). For a source that has a
+        // position only, in place of the modes above.
+        bool  sendX = true, sendY = true, sendZ = true;
     };
 
     struct OpenTrackResult {
@@ -238,9 +242,9 @@ namespace srw
                 if (cfg_.invertX) xCm = -xCm;
                 if (cfg_.invertY) yCm = -yCm;
                 if (cfg_.invertZ) zCm = -zCm;
-                r.posXCm = xCm;
-                r.posYCm = yCm;
-                r.posZCm = zCm;
+                r.posXCm = cfg_.sendX ? xCm : 0.0f;
+                r.posYCm = cfg_.sendY ? yCm : 0.0f;
+                r.posZCm = cfg_.sendZ ? zCm : 0.0f;
             }
 
             // Zero out axes the user's chosen output mode doesn't expose.

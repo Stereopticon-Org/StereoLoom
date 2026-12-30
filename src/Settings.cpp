@@ -432,6 +432,8 @@ namespace srw::Settings
     }
     bool ReadAstraHideLight() { return ReadDword(kSettingsKey, L"AstraHideLight", 0) != 0; }
     void WriteAstraHideLight(bool on) { WriteDword(kSettingsKey, L"AstraHideLight", on ? 1u : 0u); }
+    int  ReadAstraAxes() { const int a = (int)(ReadDword(kSettingsKey, L"AstraAxes", 7) & 7); return a ? a : 7; }
+    void WriteAstraAxes(int axes) { WriteDword(kSettingsKey, L"AstraAxes", (DWORD)(axes & 7)); }
     bool ReadGetBetas() { return ReadDword(kSettingsKey, L"GetBetas", 0) != 0; }
     void WriteGetBetas(bool on) { WriteDword(kSettingsKey, L"GetBetas", on ? 1 : 0); }
     bool ReadOutputSwapEyes(){ return ReadDword(kSettingsKey, L"OutputSwapEyes", 0) != 0; }

@@ -3914,7 +3914,7 @@ namespace
             break;
         case WM_SETTINGCHANGE: ApplyCaptionTheme(hwnd); break;
         case WM_CLOSE:
-            if (g_app) PostMessageW(g_app->hwnd, WM_APP_ASTRA, 4, 0);
+            if (g_app && IsWindowVisible(hwnd)) PostMessageW(g_app->hwnd, WM_APP_ASTRA, 4, 0);
             return 0;
         }
         return DefWindowProcW(hwnd, msg, wp, lp);
@@ -9107,8 +9107,15 @@ namespace
                         windowOffsetMm = (double)(winCenterX - panCenterX) * app.srMmPerPx;
                     }
 
+                    // The sweep above is for a viewer at 60 cm. The abxylute 3D One is held
+                    // nearer: the same step to the side is more of an angle there, and the
+                    // eyes are further apart in views.
+                    static double s_nearer = 1.0;
+                    const double nearer = fromPredicted && AstraOutput(app) && lEye[2] > 150.0f ? 600.0 / (double)lEye[2] : 1.0;
+                    s_nearer += (nearer - s_nearer) * (nearer == 1.0 ? 1.0 : 0.1);
+
                     auto mapEyeXToFrac = [&](double x) -> double {
-                        double n = x / HEAD_FULL_SWEEP_MM;     // -0.5..+0.5 typical
+                        double n = x * s_nearer / HEAD_FULL_SWEEP_MM;     // -0.5..+0.5 typical
                         if (n < -0.5) n = -0.5;
                         if (n >  0.5) n =  0.5;
                         return (0.5 + n) * (double)(total - 1);
@@ -10130,7 +10137,7 @@ namespace
                               app->openTrack.IsOpenTrackEnabled(),
                               app->openTrack.IsFreeTrackEnabled(),
                               app->openTrack.IsTrackIREnabled(),
-                              app->openTrack.GetConfig().outputMode,
+                              app->openTrack.IsFromAstra() ? 0 : app->openTrack.GetConfig().outputMode,
                               app->profilesAutoApply,
                               {} };
                 ms.profileNames.reserve(app->profiles.size());
@@ -11223,6 +11230,9 @@ static void LoopBody(AppState& app, bool frame, bool panel)
                 gs.openTrackSensRoll     = ot.sensRoll;
                 gs.openTrackMode         = ot.outputMode;
                 gs.openTrackInvertX      = ot.invertX;
+                gs.openTrackSendX        = ot.sendX;
+                gs.openTrackSendY        = ot.sendY;
+                gs.openTrackSendZ        = ot.sendZ;
                 gs.openTrackInvertY      = ot.invertY;
                 gs.openTrackInvertZ      = ot.invertZ;
                 gs.openTrackInvertYaw    = ot.invertYaw;
@@ -11278,7 +11288,17 @@ static void LoopBody(AppState& app, bool frame, bool panel)
                 strncpy_s(gs.sourceName, app.foreignDisplay ? "Display" : "Monitor", _TRUNCATE);
             gs.astraOutput = AstraOutput(app);
             double head[3];
-            gs.astraHead = !app.openTrack.IsFromAstra() ? 0 : AstraTrack::GetHead(head) ? 2 : 1;
+            {
+                // (A face lost for a moment is not a change to be shown.)
+                static ULONGLONG s_seenAt = 0;
+                const ULONGLONG t = GetTickCount64();
+                if (!app.openTrack.IsFromAstra()) gs.astraHead = 0;
+                else
+                {
+                    if (AstraTrack::GetHead(head)) s_seenAt = t;
+                    gs.astraHead = s_seenAt && t - s_seenAt < 1500 ? 2 : 1;
+                }
+            }
             gs.astraShows = !gs.astraOutput || app.source != SourceKind::CaptureWindow || app.mode != OutputMode::WindowOverlay ? -1 :
                             app.astraLoupe ? 2 : app.astraDesk ? 1 : 0;
             gs.astra3D = gs.astraOutput ? (int)AstraLink::State() : 0;
@@ -11371,6 +11391,12 @@ static void LoopBody(AppState& app, bool frame, bool panel)
                     cfg.sensPitch   = gs.openTrackSensPitch;
                     cfg.sensRoll    = gs.openTrackSensRoll;
                     cfg.outputMode  = gs.openTrackMode;
+                    if (app.openTrack.IsFromAstra())
+                    {
+                        const int axes = (gs.openTrackSendX ? 1 : 0) | (gs.openTrackSendY ? 2 : 0) | (gs.openTrackSendZ ? 4 : 0);
+                        if (gs.openTrackSendX != cfg.sendX || gs.openTrackSendY != cfg.sendY || gs.openTrackSendZ != cfg.sendZ) Settings::WriteAstraAxes(axes);
+                        cfg.sendX = gs.openTrackSendX; cfg.sendY = gs.openTrackSendY; cfg.sendZ = gs.openTrackSendZ;
+                    }
                     cfg.invertX     = gs.openTrackInvertX;
                     cfg.invertY     = gs.openTrackInvertY;
                     cfg.invertZ     = gs.openTrackInvertZ;

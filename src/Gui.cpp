@@ -230,7 +230,8 @@ namespace
     float g_toggleBase = 0.0f;
     inline float ToggleBase() { return g_toggleBase > 0.0f ? g_toggleBase : ImGui::GetFrameHeight(); }
     inline float RowToggleW() { return ToggleBase() * kRowToggle * 1.8f; }
-    bool ToggleSwitch(const char* id, bool on, float heightScale = kRowToggle)
+    // waiting: on, but nothing doing yet -- over to the right as when on, in the colour of off.
+    bool ToggleSwitch(const char* id, bool on, float heightScale = kRowToggle, bool waiting = false)
     {
         const float h = ToggleBase() * heightScale;
         const float w = h * 1.8f;
@@ -243,7 +244,7 @@ namespace
         const bool clicked = ImGui::IsItemClicked();
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h),
-                          ImGui::GetColorU32(on ? g_accent : g_trackOff), r);
+                          ImGui::GetColorU32(on && !waiting ? g_accent : g_trackOff), r);
         const float kx = on ? (p.x + w - r) : (p.x + r);
         dl->AddCircleFilled(ImVec2(kx, p.y + r), r - h * 0.13f, ImGui::GetColorU32(g_knob));
         return clicked;
@@ -1211,7 +1212,7 @@ bool Gui::Render(GuiState& state)
         const char* trackLabel = "Head Tracking";
         if (showOt)
         {
-            switch (state.openTrackMode)
+            switch (state.astraHead != 0 ? 2 : state.openTrackMode)
             {
                 case 2: trackLabel = "Head Position Tracking"; break;
                 case 3:
@@ -1262,7 +1263,11 @@ bool Gui::Render(GuiState& state)
             const float startY = ImGui::GetCursorPosY();
             // Toggle on the left, vertically centred against the text line.
             ImGui::SetCursorPos(ImVec2(startX, startY + (th - swH) * 0.5f));
-            if (ToggleSwitch("##ht_compact", showOt, 0.55f))
+            // (The 3D One's camera is off while its 3D is: grey, though on, till it follows a head.)
+            const bool flicked = ToggleSwitch("##ht_compact", showOt, 0.55f, state.astraHead == 1);
+            if (showOt && state.astraHead == 1 && ImGui::IsItemHovered())
+                WrapTooltip("On, and waiting: the 3D One's camera follows your head while its 3D is on.", m_dpiScale);
+            if (flicked)
             {
                 if (showOt)
                 {
@@ -2730,7 +2735,29 @@ bool Gui::Render(GuiState& state)
             for (int i = 0; i < (int)IM_ARRAYSIZE(kModes); ++i)
                 if (kModes[i].mode == state.openTrackMode) { curIdx = i; break; }
             ImGui::SetNextItemWidth(avail);
-            if (ImGui::BeginCombo("##otmode", kModes[curIdx].preview))
+            if (state.astraHead != 0)
+            {
+                // (The 3D One has a position and nothing else: each of its axes sent or not. One at least.)
+                struct { const char* label; const char* note; bool* on; } axes[] = {
+                    { "X", "(left and right)", &state.openTrackSendX }, { "Y", "(up and down)", &state.openTrackSendY }, { "Z", "(near and far)", &state.openTrackSendZ } };
+                std::string sent;
+                int count = 0;
+                for (const auto& a : axes) if (*a.on) { sent += (count++ ? ", " : ""); sent += a.label; }
+                if (ImGui::BeginCombo("##otmode", sent.c_str()))
+                {
+                    for (const auto& a : axes)
+                    {
+                        const bool last = *a.on && count == 1;
+                        if (last) ImGui::BeginDisabled();
+                        if (ImGui::Checkbox(a.label, a.on)) state.openTrackChanged = true;
+                        if (last) ImGui::EndDisabled();
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("%s", a.note);
+                    }
+                    ImGui::EndCombo();
+                }
+            }
+            else if (ImGui::BeginCombo("##otmode", kModes[curIdx].preview))
             {
                 const ImU32 colNorm = ImGui::GetColorU32(ImGuiCol_Text);
                 const ImU32 colDim  = ImGui::GetColorU32(g_dim);
@@ -2779,8 +2806,10 @@ bool Gui::Render(GuiState& state)
             };
             std::string preview = "Invert: ";
             bool anyInv = false;
-            for (const auto& a : kAxes)
+            const int invAxes = state.astraHead != 0 ? 3 : (int)IM_ARRAYSIZE(kAxes);   // (a position only: no turning to invert)
+            for (int i = 0; i < invAxes; ++i)
             {
+                const InvAxis& a = kAxes[i];
                 if (*a.flag)
                 {
                     if (anyInv) preview += ", ";
@@ -2792,8 +2821,9 @@ bool Gui::Render(GuiState& state)
             ImGui::SetNextItemWidth(avail);
             if (ImGui::BeginCombo("##otinvert", preview.c_str()))
             {
-                for (const auto& a : kAxes)
+                for (int i = 0; i < invAxes; ++i)
                 {
+                    const InvAxis& a = kAxes[i];
                     // Keep the combo open across clicks so the user can
                     // toggle several axes in one session.
                     if (ImGui::Checkbox(a.label, a.flag))
@@ -2854,8 +2884,8 @@ bool Gui::Render(GuiState& state)
             if (state.astraHead != 0)
             {
                 ImGui::PushTextWrapPos(0.0f);
-                ImGui::TextDisabled(state.astraHead == 2 ? "Following your head with the 3D One's camera. It tells where your head is, not how it is turned: X, Y and Z only."
-                                                         : "The 3D One's camera follows your head while its 3D is on: X, Y and Z only.");
+                ImGui::TextDisabled(state.astraHead == 2 ? "Following your head with the 3D One's camera, which tells where it is but not how it is turned."
+                                                         : "Waiting: the 3D One's camera follows your head while its 3D is on.");
                 ImGui::PopTextWrapPos();
             }
         }

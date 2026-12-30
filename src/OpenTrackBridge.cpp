@@ -3,6 +3,7 @@
 #include "Common.h"
 #include "SRWeaver.h"   // (RuntimePresent)
 #include "AstraTrack.h"
+#include "Settings.h"
 
 #include "sr/management/srcontext.h"
 #include "sr/utility/exception.h"
@@ -300,6 +301,13 @@ namespace srw
         {
             m_core.reset(new Core());
             m_core->owner = this;
+            {
+                // (All it has is the position: which of it to send is the user's, not a mode with turning in it.)
+                OpenTrackConfig& cfg = m_core->pipeline.Config();
+                const int axes = Settings::ReadAstraAxes();
+                cfg.outputMode = 2;
+                cfg.sendX = (axes & 1) != 0; cfg.sendY = (axes & 2) != 0; cfg.sendZ = (axes & 4) != 0;
+            }
             m_pollStop.store(false);
             m_poll = std::thread([this] {
                 // (It has a new position up to 80 times a second.)
@@ -404,6 +412,7 @@ namespace srw
             cfg.filterPosMincutoff != old.filterPosMincutoff ||
             cfg.filterPosBeta      != old.filterPosBeta;
         m_core->pipeline.Config() = cfg;
+        if (m_poll.joinable()) m_core->pipeline.Config().outputMode = 2;   // (a profile may say otherwise: there is no more than the position)
         if (needReset) m_core->pipeline.ResetFilters();
     }
 

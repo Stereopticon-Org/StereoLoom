@@ -345,7 +345,8 @@ UINT TrayIcon::ShowContextMenu(HWND hwnd, const MenuState& s, bool returnCmd)
                         MF_STRING | (s.htOutputMode == kHTModes[i].mode ? MF_CHECKED : 0),
                         ID_TRAY_HT_MODE_BASE + (UINT)i, kHTModes[i].label);
         }
-        AppendMenuA(htMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(htMode), "Output");
+        if (s.htOutputMode != 0) AppendMenuA(htMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(htMode), "Output");
+        else DestroyMenu(htMode);
         AppendMenuA(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(htMenu), "Head Tracking");
     }
 

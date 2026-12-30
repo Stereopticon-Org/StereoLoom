@@ -188,6 +188,9 @@ namespace srw::Settings
     // ... and its eye tracking light hidden (AstraDepth::HideLight). AstraHideLight, off.
     bool ReadAstraHideLight();
     void WriteAstraHideLight(bool on);
+    // ... which of X (1), Y (2) and Z (4) its head tracking sends. AstraAxes, all.
+    int  ReadAstraAxes();
+    void WriteAstraAxes(int axes);
     // Anaglyph output: the glasses' colours (0 red / cyan, 1 green / magenta, 2 amber /
     // blue) and how colour is kept (0 Optimised, 1 Colour, 2 Half Colour, 3 Grey).
     // OutputAnaColours, OutputAnaStyle.
